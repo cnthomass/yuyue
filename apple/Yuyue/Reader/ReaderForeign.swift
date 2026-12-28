@@ -1453,6 +1453,7 @@ extension ReaderModel {
                 let fallback = failedEngineName
                 publishProgress(engineName: provider.name, fallbackFrom: fallback)
                 let (results, err) = await MultiEngineTranslator.translateBatch(
+                    core: core,
                     provider: provider,
                     texts: missing,
                     targetLang: effectiveLang,
@@ -1772,7 +1773,8 @@ extension ReaderModel {
                     credentials: creds,
                     texts: [text],
                     sourceLang: "auto",
-                    targetLang: targetLang
+                    targetLang: targetLang,
+                    core: core
                 )
                 if res.ok, let tr = res.translations.first, !tr.isEmpty {
                     out = tr

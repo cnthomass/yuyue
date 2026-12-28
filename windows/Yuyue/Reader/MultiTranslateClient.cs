@@ -92,6 +92,7 @@ public sealed class MultiTranslateClient
     }
 
     public async Task<TranslateSingleOutcome> ExecuteAsync(
+        YuyueCore core,
         TranslateProviderConfig provider,
         TranslateCredentials credentials,
         string[] texts,
@@ -100,10 +101,10 @@ public sealed class MultiTranslateClient
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var first = await ExecuteOnceAsync(provider, credentials, texts, sourceLang, targetLang, forceRefreshToken: false, ct);
+        var first = await ExecuteOnceAsync(core, provider, credentials, texts, sourceLang, targetLang, forceRefreshToken: false, ct);
         if (!first.Ok && provider.Kind == TranslateProviderKind.MicrosoftEdge && first.RetriableAuth)
         {
-            var retried = await ExecuteOnceAsync(provider, credentials, texts, sourceLang, targetLang, forceRefreshToken: true, ct);
+            var retried = await ExecuteOnceAsync(core, provider, credentials, texts, sourceLang, targetLang, forceRefreshToken: true, ct);
             return retried.ToOutcome((int)Math.Max(1, sw.ElapsedMilliseconds));
         }
         return first.ToOutcome((int)Math.Max(1, sw.ElapsedMilliseconds));
@@ -122,6 +123,7 @@ public sealed class MultiTranslateClient
     }
 
     private async Task<Attempt> ExecuteOnceAsync(
+        YuyueCore core,
         TranslateProviderConfig provider,
         TranslateCredentials credentials,
         string[] texts,
@@ -148,7 +150,7 @@ public sealed class MultiTranslateClient
         TranslateHttpRequest spec;
         try
         {
-            spec = YuyueCoreMethods.TranslateBuildRequest(
+            spec = core.TranslateBuildRequestChecked(
                 provider,
                 creds,
                 texts,
@@ -211,6 +213,7 @@ public sealed class MultiTranslateClient
             or TranslateProviderKind.DeepLFree;
 
     public async Task<(string?[] Results, string? Error)> TranslateBatchAsync(
+        YuyueCore core,
         TranslateProviderConfig provider,
         TranslateCredentials creds,
         string[] texts,
@@ -240,7 +243,7 @@ public sealed class MultiTranslateClient
                     end++;
                 }
                 var slice = texts[offset..end];
-                var res = await ExecuteAsync(provider, creds, slice, "auto", targetLang, ct);
+                var res = await ExecuteAsync(core, provider, creds, slice, "auto", targetLang, ct);
                 if (res.Ok)
                 {
                     bool wrote = false;
@@ -268,7 +271,7 @@ public sealed class MultiTranslateClient
             {
                 ct.ThrowIfCancellationRequested();
                 var slice = texts.Skip(offset).Take(4).ToArray();
-                var tasks = slice.Select(t => ExecuteAsync(provider, creds, [t], "auto", targetLang, ct)).ToArray();
+                var tasks = slice.Select(t => ExecuteAsync(core, provider, creds, [t], "auto", targetLang, ct)).ToArray();
                 var batch = await Task.WhenAll(tasks);
                 bool anyOk = false;
                 for (int i = 0; i < batch.Length; i++)
@@ -732,6 +735,7 @@ public static class TranslateUI
                         try
                         {
                             outcome = await MultiTranslateClient.Shared.ExecuteAsync(
+                                library.Core,
                                 prov,
                                 library.GetTranslateCredentials(prov.Id),
                                 [query],
@@ -1503,7 +1507,7 @@ public static class TranslateUI
                     try
                     {
                         var creds = new TranslateCredentials(CurrentApiKey(), secretBox.Password.Trim(), "");
-                        var res = await MultiTranslateClient.Shared.ExecuteAsync(BuildDraft(), creds, ["Hello world"], "en", "zh-Hans", localCts.Token);
+                        var res = await MultiTranslateClient.Shared.ExecuteAsync(library.Core, BuildDraft(), creds, ["Hello world"], "en", "zh-Hans", localCts.Token);
                         if (editorClosed || myCheckGen != checkGen || localCts.IsCancellationRequested) return;
                         checkAddBtn.Content = new TextBlock { Text = L10n.T("检查并添加"), FontSize = 12.5, Foreground = okBrush };
                         skipBtn.IsEnabled = true;
@@ -1557,7 +1561,7 @@ public static class TranslateUI
                     try
                     {
                         var creds = new TranslateCredentials(CurrentApiKey(), secretBox.Password.Trim(), "");
-                        var res = await MultiTranslateClient.Shared.ExecuteAsync(BuildDraft(), creds, ["Hello world"], "en", "zh-Hans", localCts.Token);
+                        var res = await MultiTranslateClient.Shared.ExecuteAsync(library.Core, BuildDraft(), creds, ["Hello world"], "en", "zh-Hans", localCts.Token);
                         if (editorClosed || myCheckGen != checkGen || localCts.IsCancellationRequested) return;
                         checkBtn.IsEnabled = true;
                         if (res.Ok && res.Translations.Length > 0)

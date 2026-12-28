@@ -20,6 +20,16 @@ use super::map::{ExtraKind, ExtraPlace, ExtraSpan, SyncHit, SyncChapter, SyncMap
 use super::matchbook::{KIndex, MatchKind, best};
 use super::progress::resume_at;
 use super::refine::{SpeechPause, Refined, sentence_unit_times, snap};
+#[uniffi::export]
+pub fn safe_leaf_name(raw: String) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 255
+        && raw != "."
+        && raw != ".."
+        && !raw.starts_with('.')
+        && !raw.chars().any(|c| c.is_control() || c == '/' || c == '\\' || c == ':')
+}
+
 use crate::api::{BookFormat, YuyueCore, lock};
 use crate::error::{CoreError, Result};
 
@@ -1241,6 +1251,52 @@ impl YuyueCore {
         Ok(t)
     }
 
+    /// Proof for the LAN v2 challenge-response protocol. The token never goes over the network:
+    /// each side proves it knows the token by HMAC over role, time, nonce, method and target.
+    pub fn lan_auth_proof(
+        &self,
+        role: String,
+        timestamp_ms: i64,
+        nonce: String,
+        method: String,
+        target: String,
+    ) -> Result<String> {
+        let role = role.trim().to_ascii_lowercase();
+        if role != "client" && role != "server" {
+            return Err(CoreError::Invalid { detail: "invalid LAN auth role".into() });
+        }
+        let token = self.lan_token()?;
+        let msg = format!(
+            "yuyue-lan-v2\n{role}\n{timestamp_ms}\n{}\n{}\n{target}",
+            nonce.trim(),
+            method.trim().to_ascii_uppercase()
+        );
+        Ok(crate::s3::hex_lower(&crate::s3::hmac_sha256(token.as_bytes(), msg.as_bytes())))
+    }
+
+    /// Constant-time comparison of a peer's LAN proof; `.lan_auth_proof` produces the expected value.
+    pub fn lan_auth_verify(
+        &self,
+        role: String,
+        timestamp_ms: i64,
+        nonce: String,
+        method: String,
+        target: String,
+        proof: String,
+    ) -> Result<bool> {
+        let expected = self.lan_auth_proof(role, timestamp_ms, nonce, method, target)?;
+        let got = proof.trim().to_ascii_lowercase();
+        let (a, b) = (expected.as_bytes(), got.as_bytes());
+        if a.len() != b.len() {
+            return Ok(false);
+        }
+        let mut diff = 0u8;
+        for i in 0..a.len() {
+            diff |= a[i] ^ b[i];
+        }
+        Ok(diff == 0)
+    }
+
     /// 整理文字版 (asked for, with a model connected): the requests, each about 2000 characters
     /// of the 文字版. The app sends each to the reader's model and hands the answer to
     /// `audiobook_polish_apply`.
@@ -1348,4 +1404,34 @@ fn speech_units(speech: &[(f64, f64)], from: f64, to: f64) -> Vec<AudioSpan> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod lan_auth_tests {
+    use super::*;
+
+    #[test]
+    fn lan_proofs_are_role_and_request_bound() {
+        let dir = std::env::temp_dir().join(format!("yy-lan-auth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = YuyueCore::open(dir.join("lib").to_string_lossy().into_owned(), "dev".into(), "ios".into()).unwrap();
+        assert!(safe_leaf_name("chapter 01.m4a".into()));
+        assert!(safe_leaf_name("中文   录音.m4a".into()));
+        assert!(!safe_leaf_name("".into()));
+        assert!(!safe_leaf_name(".".into()));
+        assert!(!safe_leaf_name("..".into()));
+        assert!(!safe_leaf_name(".hidden".into()));
+        assert!(!safe_leaf_name("a/b".into()));
+        assert!(!safe_leaf_name("a\\b".into()));
+        assert!(!safe_leaf_name("C:stream".into()));
+        assert!(!safe_leaf_name("bad\u{0}.m4a".into()));
+        let p = core.lan_auth_proof("client".into(), 1_700_000_000_000, "abc".into(), "get".into(), "/has?id=book".into()).unwrap();
+        assert_eq!(p.len(), 64);
+        assert!(core.lan_auth_verify("client".into(), 1_700_000_000_000, "abc".into(), "GET".into(), "/has?id=book".into(), p.clone()).unwrap());
+        assert!(!core.lan_auth_verify("server".into(), 1_700_000_000_000, "abc".into(), "GET".into(), "/has?id=book".into(), p.clone()).unwrap());
+        assert!(!core.lan_auth_verify("client".into(), 1_700_000_000_001, "abc".into(), "GET".into(), "/has?id=book".into(), p.clone()).unwrap());
+        assert!(!core.lan_auth_verify("client".into(), 1_700_000_000_000, "abc".into(), "GET".into(), "/piece".into(), p).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1063,7 +1063,11 @@ public sealed class RecordingShareServer : IDisposable
 {
     public const string ServiceType = "_yuyue-rec._tcp.local";
     private const int PieceBytes = 8 * 1024 * 1024;
+    private const long AuthMaxSkewMs = 300_000;
+    private const long NonceTtlMs = 10 * 60 * 1000;
     private readonly LibraryService _library;
+    private readonly object _nonceLock = new();
+    private readonly Dictionary<string, long> _seenNonces = new(StringComparer.Ordinal);
     private TcpListener? _listener;
     private UdpClient? _mdnsUdp;
     private CancellationTokenSource? _cts;
@@ -1277,24 +1281,51 @@ public sealed class RecordingShareServer : IDisposable
                 var reqParts = lines[0].Split(' ');
                 if (reqParts.Length < 2) return;
 
-                string? gotToken = null;
+                var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var line in lines.Skip(1))
                 {
                     int colon = line.IndexOf(':');
-                    if (colon > 0 && line[..colon].Trim().Equals("x-yuyue-token", StringComparison.OrdinalIgnoreCase))
+                    if (colon <= 0) continue;
+                    string name = line[..colon].Trim();
+                    if (name.Length == 0 || headers.ContainsKey(name)) continue;
+                    headers[name] = line[(colon + 1)..].Trim();
+                }
+
+                string method = reqParts[0].ToUpperInvariant();
+                string rawTarget = reqParts[1];
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                headers.TryGetValue("x-yuyue-token", out var gotToken);
+                bool authorized = !string.IsNullOrEmpty(expectedToken) &&
+                    string.Equals(gotToken, expectedToken, StringComparison.Ordinal);
+                string? serverProof = null;
+                if (!authorized &&
+                    headers.TryGetValue("x-yuyue-auth", out var authVersion) &&
+                    authVersion.Trim().Equals("v2", StringComparison.OrdinalIgnoreCase) &&
+                    headers.TryGetValue("x-yuyue-ts", out var tsHeader) &&
+                    headers.TryGetValue("x-yuyue-nonce", out var nonce) &&
+                    headers.TryGetValue("x-yuyue-proof", out var clientProof) &&
+                    !string.IsNullOrEmpty(nonce) && nonce.Length <= 128 &&
+                    !string.IsNullOrEmpty(clientProof) &&
+                    long.TryParse(tsHeader.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long tsMs) &&
+                    tsMs >= nowMs - AuthMaxSkewMs && tsMs <= nowMs + AuthMaxSkewMs)
+                {
+                    bool verified;
+                    try { verified = _library.Core.LanAuthVerify("client", tsMs, nonce, method, rawTarget, clientProof); }
+                    catch { verified = false; }
+                    if (verified && TryConsumeNonce(nonce, nowMs))
                     {
-                        gotToken = line[(colon + 1)..].Trim();
-                        break;
+                        authorized = true;
+                        try { serverProof = _library.Core.LanAuthProof("server", tsMs, nonce, method, rawTarget); }
+                        catch { serverProof = null; }
                     }
                 }
 
-                if (gotToken != expectedToken)
+                if (!authorized)
                 {
                     await WriteResponseAsync(stream, 403, "text/plain", [], ct);
                     return;
                 }
 
-                string rawTarget = reqParts[1];
                 int qIdx = rawTarget.IndexOf('?');
                 string path = qIdx >= 0 ? rawTarget[..qIdx] : rawTarget;
                 var query = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1309,12 +1340,12 @@ public sealed class RecordingShareServer : IDisposable
 
                 if (!query.TryGetValue("id", out var bookId) || string.IsNullOrEmpty(bookId))
                 {
-                    await WriteResponseAsync(stream, 404, "application/json", [], ct);
+                    await WriteResponseAsync(stream, 404, "application/json", [], ct, serverProof);
                     return;
                 }
 
                 var (status, contentType, body) = Respond(path, bookId, query);
-                await WriteResponseAsync(stream, status, contentType, body, ct);
+                await WriteResponseAsync(stream, status, contentType, body, ct, serverProof);
             }
             catch { }
         }
@@ -1384,10 +1415,39 @@ public sealed class RecordingShareServer : IDisposable
         return dst;
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, int status, string contentType, byte[] body, CancellationToken ct)
+    private bool TryConsumeNonce(string nonce, long nowMs)
     {
-        string head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "No")}\r\nContent-Type: {contentType}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
-        byte[] headBytes = Encoding.UTF8.GetBytes(head);
+        lock (_nonceLock)
+        {
+            if (_seenNonces.Count > 0)
+            {
+                List<string>? expired = null;
+                foreach (var kv in _seenNonces)
+                {
+                    if (kv.Value <= nowMs)
+                        (expired ??= new List<string>()).Add(kv.Key);
+                }
+                if (expired is not null)
+                {
+                    foreach (string key in expired) _seenNonces.Remove(key);
+                }
+            }
+            if (_seenNonces.TryGetValue(nonce, out long expiry) && expiry > nowMs)
+                return false;
+            _seenNonces[nonce] = nowMs + NonceTtlMs;
+            return true;
+        }
+    }
+
+    private static async Task WriteResponseAsync(NetworkStream stream, int status, string contentType, byte[] body, CancellationToken ct, string? serverProof = null)
+    {
+        var head = new StringBuilder();
+        head.Append($"HTTP/1.1 {status} {(status == 200 ? "OK" : "No")}\r\n");
+        head.Append($"Content-Type: {contentType}\r\n");
+        if (!string.IsNullOrEmpty(serverProof))
+            head.Append($"x-yuyue-proof: {serverProof}\r\n");
+        head.Append($"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+        byte[] headBytes = Encoding.UTF8.GetBytes(head.ToString());
         await stream.WriteAsync(headBytes, ct);
         if (body.Length > 0) await stream.WriteAsync(body, ct);
         await stream.FlushAsync(ct);

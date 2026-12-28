@@ -2216,6 +2216,9 @@ private struct DataSettings: View {
             }
             .settingsAnchor(.dataSnapshots, card: true)
             SettingsCard {
+                SettingsRow(String(localized: "快照超出大小上限时")) { policyMenu }
+            }
+            SettingsCard {
                 SettingsRow(String(localized: "导出阅读记录"), detail: String(localized: "导出想读、在读、读完状态与完成日期（CSV），可导入 Goodreads 或 StoryGraph")) {
                     Button { exporting = true } label: { YYOpenLabel(String(localized: "导出")) }
                         .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
@@ -2265,6 +2268,39 @@ private struct DataSettings: View {
         SettingsRow(title, detail: count) {
             SettingsSwitch(isOn: Binding { snapshots.parts[keyPath: key] } set: { snapshots.parts[keyPath: key] = $0 })
         }
+    }
+
+    private var policyMenu: some View {
+        Menu {
+            ForEach(Array(Snapshots.policyOptions.enumerated()), id: \.offset) { _, option in
+                Button {
+                    snapshots.setPolicy(option)
+                } label: {
+                    if snapshots.policy == option {
+                        Label(Snapshots.policyTitle(option), systemImage: "checkmark")
+                    } else {
+                        Text(Snapshots.policyTitle(option))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(Snapshots.policyTitle(snapshots.policy))
+                    .font(.yy(size: 12))
+                    .foregroundStyle(YYColor.t2)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(YYColor.inset, in: .capsule)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text(String(localized: "快照超出大小上限时")))
     }
 
     private func pick() {

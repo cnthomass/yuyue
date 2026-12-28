@@ -1331,6 +1331,7 @@ private suspend fun ReaderModel.translateParagraphs(
         for (provider in list) {
             publishProgress(provider.name, failedEngineName)
             val (results, err) = TranslateHttpClient.translateBatch(
+                core = core,
                 provider = provider,
                 texts = missing,
                 targetLang = effectiveLang,

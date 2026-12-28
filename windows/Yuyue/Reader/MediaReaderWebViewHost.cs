@@ -634,6 +634,7 @@ public sealed class MediaReaderWebViewHost : IDisposable
             {
                 if (cts.IsCancellationRequested || _disposed) break;
                 var (results, _) = await MultiTranslateClient.Shared.TranslateBatchAsync(
+                    _library.Core,
                     provider,
                     creds,
                     texts,
@@ -957,8 +958,7 @@ public sealed class MediaReaderWebViewHost : IDisposable
         if (path.StartsWith("/app/", StringComparison.Ordinal))
         {
             string rel = path["/app/".Length..];
-            if (rel.Contains("..")) { args.Response = NotFound(env); return; }
-            string full = Path.Combine(_readerAssetsDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (!ReaderAssetPath.TryResolve(_readerAssetsDir, rel, out string full)) { args.Response = NotFound(env); return; }
             var deferral = args.GetDeferral();
             try
             {
@@ -1014,13 +1014,14 @@ public sealed class MediaReaderWebViewHost : IDisposable
         // 3. Installed custom fonts (/fonts/*)
         if (path.StartsWith("/fonts/", StringComparison.Ordinal))
         {
-            string rel = Uri.UnescapeDataString(path["/fonts/".Length..]);
-            if (rel.Contains("..") || rel.Contains('/') || rel.Contains('\\'))
+            string rel;
+            try { rel = Uri.UnescapeDataString(path["/fonts/".Length..]); }
+            catch { args.Response = NotFound(env); return; }
+            if (!YuyueCoreMethods.SafeLeafName(rel) || !ReaderAssetPath.TryResolve(_library.FontsDir, rel, out string full))
             {
                 args.Response = NotFound(env);
                 return;
             }
-            string full = Path.Combine(_library.FontsDir, rel);
             var deferral = args.GetDeferral();
             try
             {

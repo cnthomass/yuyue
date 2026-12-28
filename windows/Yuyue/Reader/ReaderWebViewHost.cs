@@ -1075,8 +1075,7 @@ public sealed class ReaderWebViewHost : IDisposable
         if (path.StartsWith("/app/", StringComparison.Ordinal))
         {
             var rel = path["/app/".Length..];
-            if (rel.Contains("..")) { args.Response = NotFound(env); return; }
-            var full = Path.Combine(_readerAssetsDir, rel.Replace('/', Path.DirectorySeparatorChar));
+            if (!ReaderAssetPath.TryResolve(_readerAssetsDir, rel, out var full)) { args.Response = NotFound(env); return; }
             var deferral = args.GetDeferral();
             try
             {
@@ -1117,13 +1116,14 @@ public sealed class ReaderWebViewHost : IDisposable
         // 2. Downloaded custom fonts (/fonts/<file>)
         if (path.StartsWith("/fonts/", StringComparison.Ordinal))
         {
-            var rel = Uri.UnescapeDataString(path["/fonts/".Length..]);
-            if (rel.Contains("..") || rel.Contains('/') || rel.Contains('\\'))
+            string rel;
+            try { rel = Uri.UnescapeDataString(path["/fonts/".Length..]); }
+            catch { args.Response = NotFound(env); return; }
+            if (!YuyueCoreMethods.SafeLeafName(rel) || !ReaderAssetPath.TryResolve(_library.FontsDir, rel, out var full))
             {
                 args.Response = NotFound(env);
                 return;
             }
-            var full = Path.Combine(_library.FontsDir, rel);
             var deferral = args.GetDeferral();
             try
             {

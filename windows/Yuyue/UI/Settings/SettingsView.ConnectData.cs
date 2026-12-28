@@ -1578,6 +1578,36 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("导入快照", "从 .yuyue 快照合并或覆盖当前书架", "restore-tab", restoreBtn, dark: dark));
 
+        var oversizeCombo = new ComboBox { Width = 260 };
+        SnapshotOversizePolicy oversizeCurrent = SnapshotOversizePolicy.Ask;
+        try { oversizeCurrent = _library.Core.SnapshotOversizePolicy(); } catch { }
+        (string Lbl, SnapshotOversizePolicy Policy)[] oversizeOptions =
+        [
+            ("每次询问", SnapshotOversizePolicy.Ask),
+            ("跳过超限文件", SnapshotOversizePolicy.Skip),
+            ("取消导入", SnapshotOversizePolicy.Cancel),
+        ];
+        foreach (var (lbl, _) in oversizeOptions) oversizeCombo.Items.Add(L10n.T(lbl));
+        oversizeCombo.SelectedIndex = Math.Max(0, Array.FindIndex(oversizeOptions, x => x.Policy == oversizeCurrent));
+        bool suppressOversizeEvent = false;
+        oversizeCombo.SelectionChanged += (_, _) =>
+        {
+            if (suppressOversizeEvent || oversizeCombo.SelectedIndex < 0 || oversizeCombo.SelectedIndex >= oversizeOptions.Length) return;
+            SnapshotOversizePolicy chosen = oversizeOptions[oversizeCombo.SelectedIndex].Policy;
+            try
+            {
+                _library.Core.SetSnapshotOversizePolicy(chosen);
+                oversizeCurrent = chosen;
+            }
+            catch
+            {
+                suppressOversizeEvent = true;
+                oversizeCombo.SelectedIndex = Math.Max(0, Array.FindIndex(oversizeOptions, x => x.Policy == oversizeCurrent));
+                suppressOversizeEvent = false;
+            }
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard("快照超出大小上限时", null, "sliders", oversizeCombo, dark: dark));
+
         var csvBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = YYChrome.MakeOpenContent("导出", dark) };
         csvBtn.Click += async (_, _) =>
         {

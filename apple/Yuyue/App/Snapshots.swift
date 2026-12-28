@@ -15,12 +15,14 @@ final class Snapshots {
     let library: Library
     private(set) var counts: SnapshotCounts?
     private(set) var saved: [Saved] = []
+    private(set) var policy: SnapshotOversizePolicy = .ask
     private(set) var making = false
     var parts = SnapshotParts(progress: true, notes: true, words: true, settings: true, files: false)
     var problem: String?
 
     init(library: Library) {
         self.library = library
+        self.policy = (try? library.core.snapshotOversizePolicy()) ?? .ask
     }
 
     nonisolated static let fileExtension = "yuyue"
@@ -50,6 +52,7 @@ final class Snapshots {
 
     func load() async {
         let core = library.core
+        if let loaded = try? core.snapshotOversizePolicy() { policy = loaded }
         let dir = folder
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -62,6 +65,25 @@ final class Snapshots {
                 guard !Task.isCancelled else { return }
                 await MainActor.run { self.counts = counts }
             }
+        }
+    }
+
+    func setPolicy(_ next: SnapshotOversizePolicy) {
+        do {
+            try library.core.setSnapshotOversizePolicy(policy: next)
+            policy = next
+        } catch {
+            problem = Library.message(for: error)
+        }
+    }
+
+    static let policyOptions: [SnapshotOversizePolicy] = [.ask, .skip, .cancel]
+
+    static func policyTitle(_ policy: SnapshotOversizePolicy) -> String {
+        switch policy {
+        case .ask: String(localized: "每次询问")
+        case .skip: String(localized: "跳过超限文件")
+        case .cancel: String(localized: "取消导入")
         }
     }
 
@@ -132,15 +154,23 @@ final class Snapshots {
 
     /// 合并 or 覆盖. Before 覆盖 the library as it is goes into a snapshot of its own, so a
     /// wrong choice can be taken back.
-    func restore(_ url: URL, replace: Bool) async throws {
+    func restore(_ url: URL, replace: Bool, skipOversized: Bool = false) async throws {
         let core = library.core
+        var backup: URL?
         if replace {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let backup = folder.appending(path: Self.name(Date(), note: String(localized: "覆盖前")))
+            let url = folder.appending(path: Self.name(Date(), note: String(localized: "覆盖前")))
             let all = SnapshotParts(progress: true, notes: true, words: true, settings: true, files: false)
-            try await Self.writeSnapshot(core, path: backup.path(percentEncoded: false), parts: all)
+            try await Self.writeSnapshot(core, path: url.path(percentEncoded: false), parts: all)
+            backup = url
         }
-        try await Self.applySnapshot(core, path: url.path(percentEncoded: false), replace: replace)
+        do {
+            try await Self.applySnapshot(core, path: url.path(percentEncoded: false), replace: replace, skipOversized: skipOversized)
+        } catch {
+            // A refused/failed restore leaves this library unchanged; drop the orphan safety copy.
+            if let backup { try? FileManager.default.removeItem(at: backup) }
+            throw error
+        }
         library.reload()
         library.podcastHub.reload(clearCache: true)
         NotificationCenter.default.post(name: .notesChanged, object: nil)
@@ -162,8 +192,12 @@ final class Snapshots {
         _ = try core.makeSnapshot(path: path, parts: parts)
     }
 
-    @concurrent nonisolated private static func applySnapshot(_ core: YuyueCore, path: String, replace: Bool) async throws {
-        _ = try core.restoreSnapshot(path: path, replace: replace)
+    @concurrent nonisolated private static func applySnapshot(_ core: YuyueCore, path: String, replace: Bool, skipOversized: Bool) async throws {
+        if skipOversized {
+            _ = try core.restoreSnapshotSkipOversized(path: path, replace: replace)
+        } else {
+            _ = try core.restoreSnapshot(path: path, replace: replace)
+        }
     }
 
     static func name(_ date: Date, note: String? = nil) -> String {

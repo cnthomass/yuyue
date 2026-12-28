@@ -8,12 +8,16 @@ import YuyueCore
 /// files finds it and takes them over, a piece at a time, then brings them in as the same
 /// recording (its id is the files' own), so the map and the progress are there already.
 ///
-/// Only this person's devices: every request carries the secret their devices share through
-/// 同步 (`lan_token`), and anything else is refused.
+/// Only this person's devices: requests prove knowledge of the secret shared through 同步 with
+/// signed HMAC v2 headers (legacy `token` header accepted from older peers); others are refused.
 nonisolated enum RecordingShare {
     static let type = "_yuyue-rec._tcp"
     /// Each piece asked for.
     static let piece = 8 << 20
+}
+
+private enum TakeError: Error {
+    case invalidName
 }
 
 #if os(macOS)
@@ -23,6 +27,15 @@ nonisolated enum RecordingShare {
     private var listener: NWListener?
     private var core: YuyueCore?
     private var dataDir: URL?
+    private var nonces: [String: Int64] = [:]
+
+    /// Records a v2 nonce for 10 minutes; false if it was already used.
+    fileprivate func useNonce(_ nonce: String, now: Int64) -> Bool {
+        nonces = nonces.filter { now - $0.value < 600_000 }
+        if nonces[nonce] != nil { return false }
+        nonces[nonce] = now
+        return true
+    }
 
     func start(core: YuyueCore, dataDir: URL) {
         guard listener == nil, let token = try? core.lanToken() else { return }
@@ -32,7 +45,7 @@ nonisolated enum RecordingShare {
         guard let l = try? NWListener(using: parameters) else { return }
         l.service = NWListener.Service(name: Library.deviceName, type: RecordingShare.type)
         l.newConnectionHandler = { [weak self] c in
-            MainActor.assumeIsolated { self.map { ShareExchange(connection: c, token: token, server: $0).start() } }
+            MainActor.assumeIsolated { self.map { ShareExchange(connection: c, token: token, core: core, server: $0).start() } }
         }
         l.start(queue: .main)
         listener = l
@@ -69,12 +82,14 @@ nonisolated enum RecordingShare {
 private final class ShareExchange {
     let connection: NWConnection
     let token: String
+    let core: YuyueCore
     weak var server: RecordingServer?
     private var buffer = Data()
 
-    init(connection: NWConnection, token: String, server: RecordingServer) {
+    init(connection: NWConnection, token: String, core: YuyueCore, server: RecordingServer) {
         self.connection = connection
         self.token = token
+        self.core = core
         self.server = server
     }
 
@@ -96,19 +111,40 @@ private final class ShareExchange {
                     guard let colon = line.firstIndex(of: ":") else { continue }
                     headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 }
-                guard parts.count >= 2, headers["x-yuyue-token"] == self.token, let target = URLComponents(string: String(parts[1])) else {
-                    return self.send(403, "text/plain", Data())
+                let method = (parts.first.map(String.init) ?? "GET").uppercased()
+                let rawTarget = parts.count >= 2 ? String(parts[1]) : ""
+                let ts = headers["x-yuyue-ts"].flatMap(Int64.init)
+                let nonce = headers["x-yuyue-nonce"]
+                let now = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+                let legacyOk = headers["x-yuyue-token"] == self.token
+                var proofContext: (ts: Int64, nonce: String, method: String, target: String)? = nil
+                if headers["x-yuyue-auth"] == "v2",
+                   let ts, let nonce, !nonce.isEmpty, nonce.count <= 128,
+                   let proof = headers["x-yuyue-proof"],
+                   ts >= now - 300_000, ts <= now + 300_000,
+                   (try? self.core.lanAuthVerify(role: "client", timestampMs: ts, nonce: nonce, method: method, target: rawTarget, proof: proof)) == true,
+                   let server = self.server, server.useNonce(nonce, now: now) {
+                    // Sign a server proof ONLY for authenticated v2 requests (never a signing oracle on 403).
+                    proofContext = (ts, nonce, method, rawTarget)
+                }
+                guard parts.count >= 2, (legacyOk || proofContext != nil), let target = URLComponents(string: rawTarget) else {
+                    return self.send(403, "text/plain", Data(), proofContext: nil)
                 }
                 var query: [String: String] = [:]
                 for item in target.queryItems ?? [] { query[item.name] = item.value }
                 guard let (status, type, body) = self.server?.respond(path: target.path, query: query) else { return self.connection.cancel() }
-                self.send(status, type, body)
+                self.send(status, type, body, proofContext: proofContext)
             }
         }
     }
 
-    private func send(_ status: Int, _ type: String, _ body: Data) {
-        let head = "HTTP/1.1 \(status) \(status == 200 ? "OK" : "No")\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+    private func send(_ status: Int, _ type: String, _ body: Data, proofContext: (ts: Int64, nonce: String, method: String, target: String)?) {
+        var proofLine = ""
+        if let ctx = proofContext,
+           let proof = try? core.lanAuthProof(role: "server", timestampMs: ctx.ts, nonce: ctx.nonce, method: ctx.method, target: ctx.target) {
+            proofLine = "x-yuyue-proof: \(proof)\r\n"
+        }
+        let head = "HTTP/1.1 \(status) \(status == 200 ? "OK" : "No")\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n\(proofLine)Connection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in
             MainActor.assumeIsolated { self.connection.cancel() }
         })
@@ -165,20 +201,45 @@ private final class ShareExchange {
         c.start(queue: .main)
     }
 
-    private func request(_ base: URL, _ path: String, _ query: [String: String], token: String) -> URLRequest {
+    private struct SignedRequest {
+        let request: URLRequest
+        let timestamp: Int64
+        let nonce: String
+        let target: String
+    }
+
+    private func signedRequest(_ base: URL, _ path: String, _ query: [String: String], core: YuyueCore) throws -> SignedRequest {
         var u = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
         u.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-        var r = URLRequest(url: u.url!, timeoutInterval: 30)
-        r.setValue(token, forHTTPHeaderField: "x-yuyue-token")
-        return r
+        guard let url = u.url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+        let target = (c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath) + (c.percentEncodedQuery.map { "?\($0)" } ?? "")
+        let ts = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        let nonce = UUID().uuidString
+        let proof = try core.lanAuthProof(role: "client", timestampMs: ts, nonce: nonce, method: "GET", target: target)
+        var r = URLRequest(url: url, timeoutInterval: 30)
+        r.setValue("v2", forHTTPHeaderField: "x-yuyue-auth")
+        r.setValue("\(ts)", forHTTPHeaderField: "x-yuyue-ts")
+        r.setValue(nonce, forHTTPHeaderField: "x-yuyue-nonce")
+        r.setValue(proof, forHTTPHeaderField: "x-yuyue-proof")
+        return SignedRequest(request: r, timestamp: ts, nonce: nonce, target: target)
+    }
+
+    private func verified(_ signed: SignedRequest, core: YuyueCore) async throws -> (Data, HTTPURLResponse) {
+        let (data, resp) = try await URLSession.shared.data(for: signed.request)
+        guard let http = resp as? HTTPURLResponse,
+              let proof = http.value(forHTTPHeaderField: "x-yuyue-proof"),
+              (try? core.lanAuthVerify(role: "server", timestampMs: signed.timestamp, nonce: signed.nonce, method: "GET", target: signed.target, proof: proof)) == true else {
+            throw URLError(.cannotParseResponse)
+        }
+        return (data, http)
     }
 
     /// A device nearby that has recording `id`, when one does.
     func offer(for id: String, core: YuyueCore) async -> Offer? {
-        guard let token = try? core.lanToken() else { return nil }
         for (device, base) in hosts {
-            guard let (data, resp) = try? await URLSession.shared.data(for: request(base, "/has", ["id": id], token: token)),
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
+            guard let signed = try? signedRequest(base, "/has", ["id": id], core: core),
+                  let (data, resp) = try? await verified(signed, core: core),
+                  resp.statusCode == 200,
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let files = o["files"] as? [[String: Any]] else { continue }
             return Offer(device: device, url: base, files: files.map { ($0["name"] as? String ?? "", $0["size"] as? Int ?? 0, $0["seconds"] as? Double ?? 0) })
@@ -188,26 +249,46 @@ private final class ShareExchange {
 
     /// Takes recording `id` over from `offer` and brings it onto the shelf.
     func take(_ id: String, from offer: Offer, core: YuyueCore, library: Library) {
-        guard taking[id] == nil, let token = try? core.lanToken() else { return }
+        guard taking[id] == nil else { return }
+        let cap: Int64 = 64 << 30
+        let fileCap: Int64 = 16 << 30
+        var declared: Int64 = 0
+        for f in offer.files {
+            let size = Int64(clamping: max(0, f.size))
+            if f.size < 0 || size > fileCap || size > cap - declared {
+                problem[id] = String(localized: "对方发来的录音文件超出大小上限，已停止传输")
+                return
+            }
+            declared += size
+        }
+        if offer.files.contains(where: { !safeLeafName(raw: $0.name) }) {
+            problem[id] = String(localized: "对方发来的录音文件名无效，已停止传输")
+            return
+        }
         taking[id] = 0
         problem[id] = nil
-        let total = max(1, offer.files.reduce(0) { $0 + $1.size })
+        let total = max(1, Int(declared))
         Task {
             let dir = FileManager.default.temporaryDirectory.appending(path: "take-\(id)", directoryHint: .isDirectory)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let root = dir.standardizedFileURL.path(percentEncoded: false)
             var got = 0
             var paths: [AudioFile] = []
             do {
                 for (n, f) in offer.files.enumerated() {
+                    guard safeLeafName(raw: f.name) else { throw TakeError.invalidName }
                     let out = dir.appending(path: f.name)
+                    let targetPath = out.standardizedFileURL.path(percentEncoded: false)
+                    guard targetPath.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { throw TakeError.invalidName }
                     // Going on from what came before, if a take was cut off.
                     var have = (try? FileManager.default.attributesOfItem(atPath: out.path(percentEncoded: false))[.size] as? Int) ?? 0
                     if have == 0 { FileManager.default.createFile(atPath: out.path(percentEncoded: false), contents: nil) }
                     let h = try FileHandle(forWritingTo: out)
                     try h.seekToEnd()
                     while have < f.size {
-                        let (data, resp) = try await URLSession.shared.data(for: request(offer.url, "/piece", ["id": id, "n": "\(n)", "from": "\(have)"], token: token))
-                        guard (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { throw URLError(.badServerResponse) }
+                        let signed = try signedRequest(offer.url, "/piece", ["id": id, "n": "\(n)", "from": "\(have)"], core: core)
+                        let (data, resp) = try await verified(signed, core: core)
+                        guard resp.statusCode == 200, !data.isEmpty else { throw URLError(.badServerResponse) }
                         try h.write(contentsOf: data)
                         have += data.count
                         taking[id] = Double(got + have) / Double(total)
@@ -223,6 +304,11 @@ private final class ShareExchange {
                 taking[id] = nil
                 library.reload()
                 Audiobooks.shared?.reload()
+            } catch let error as TakeError {
+                taking[id] = nil
+                switch error {
+                case .invalidName: problem[id] = String(localized: "对方发来的录音文件名无效，已停止传输")
+                }
             } catch {
                 taking[id] = nil
                 problem[id] = String(localized: "传输中断，连接同一 Wi‑Fi 后点击即可继续传输")

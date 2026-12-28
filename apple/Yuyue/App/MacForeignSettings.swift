@@ -59,7 +59,7 @@ final class ToolsFocus {
         return m
     }
 
-    func ping(_ provider: TranslateProviderConfig) {
+    func ping(_ provider: TranslateProviderConfig, core: YuyueCore) {
         let id = provider.id
         pingStates[id] = .busy
         let creds = TranslatePrefs.credentials(for: id)
@@ -69,7 +69,8 @@ final class ToolsFocus {
                 credentials: creds,
                 texts: ["Hello world"],
                 sourceLang: "en",
-                targetLang: "zh-Hans"
+                targetLang: "zh-Hans",
+                core: core
             )
             if res.ok, !res.translations.isEmpty {
                 pingStates[id] = .ok(res.latencyMs)
@@ -79,9 +80,9 @@ final class ToolsFocus {
         }
     }
 
-    func pingAll(_ providers: [TranslateProviderConfig]) {
+    func pingAll(_ providers: [TranslateProviderConfig], core: YuyueCore) {
         for provider in providers {
-            ping(provider)
+            ping(provider, core: core)
         }
     }
 
@@ -384,7 +385,7 @@ struct ToolsSettings: View {
                 Spacer(minLength: 8)
                 Button("全部检查") {
                     let list = (try? library.core.translateProviders()) ?? []
-                    focus.pingAll(list)
+                    focus.pingAll(list, core: library.core)
                 }
                 .font(.yy(size: 11.5, weight: .medium))
             }

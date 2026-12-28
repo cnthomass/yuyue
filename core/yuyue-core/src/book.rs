@@ -119,6 +119,25 @@ pub fn txt_options(dir: &Path) -> TxtOptions {
     fs::read_to_string(dir.join("layout.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// A cover path stored in `book.json` must stay inside the book's own folder and name an image.
+/// Snapshots/sync can carry `book.json` from another device, so reject absolute paths, `..`,
+/// backslashes/control bytes, hidden components and non-image extensions before joining.
+pub(crate) fn safe_cover_path(raw: &str) -> bool {
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw.starts_with('.')
+        || raw.chars().any(|c| c.is_control() || matches!(c, '\\' | ':'))
+    {
+        return false;
+    }
+    if raw.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.')) {
+        return false;
+    }
+    let lower = raw.to_ascii_lowercase();
+    // Keep in sync with `sniff_image_ext` (covers imported EPUBs/MOBIs write cover.<ext>).
+    [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"].iter().any(|ext| lower.ends_with(ext))
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub version: u32,
@@ -1163,7 +1182,11 @@ pub fn load(dir: &Path) -> Result<Manifest> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(CoreError::not_found("book")),
         Err(e) => return Err(e.into()),
     };
-    Ok(serde_json::from_str(&text)?)
+    let mut manifest: Manifest = serde_json::from_str(&text)?;
+    if manifest.cover.as_deref().is_some_and(|c| !safe_cover_path(c)) {
+        manifest.cover = None;
+    }
+    Ok(manifest)
 }
 
 /// Reusable reader across a book's chapters: opens `sections.pak` once, validates and caches

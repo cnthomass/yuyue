@@ -476,6 +476,7 @@ impl YuyueCore {
         let db_path = dir.join("library.db");
         let mut store = Store::open(&db_path)?;
         migrate_local_font_sizes(&mut store)?;
+        crate::translate::migrate_endpoint_confirmations(&mut store)?;
         let device_id = store.device().to_string();
         let rules_gen = store.rules_gen_atomic();
         let color_rules_gen = store.color_rules_gen_atomic();

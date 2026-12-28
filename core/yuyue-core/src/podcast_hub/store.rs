@@ -248,12 +248,17 @@ impl YuyueCore {
         self.books_dir.parent().unwrap_or(&self.books_dir).join("podcast_hub")
     }
 
-    fn issue_transcript_path(&self, issue_id: &str) -> PathBuf {
-        self.podcast_hub_dir().join("issues").join(format!("{issue_id}.json"))
+    fn issue_transcript_path(&self, issue_id: &str) -> Option<PathBuf> {
+        (!issue_id.is_empty()
+            && issue_id.len() <= 128
+            && issue_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+            .then(|| self.podcast_hub_dir().join("issues").join(format!("{issue_id}.json")))
     }
 
     fn save_transcript_file(&self, issue_id: &str, file: &IssueTranscriptFile) -> Result<()> {
-        let path = self.issue_transcript_path(issue_id);
+        let path = self.issue_transcript_path(issue_id).ok_or_else(|| CoreError::Invalid {
+            detail: crate::i18n::tr("播客单集编号格式有误", "Invalid podcast issue id"),
+        })?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -265,7 +270,7 @@ impl YuyueCore {
     }
 
     fn load_transcript_file(&self, issue_id: &str) -> IssueTranscriptFile {
-        let path = self.issue_transcript_path(issue_id);
+        let Some(path) = self.issue_transcript_path(issue_id) else { return IssueTranscriptFile::default() };
         std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -989,7 +994,7 @@ impl YuyueCore {
         let needle = book_title.trim();
         for issue in issues {
             let direct = issue.book_ids.contains(&book_id);
-            let path = self.issue_transcript_path(&issue.id);
+            let Some(path) = self.issue_transcript_path(&issue.id) else { continue };
             // Fast raw-string pre-filter avoids JSON-deserializing multi-MB episode transcripts that
             // don't mention either the book ID or title (escaped JSON titles fall back to full parse).
             let raw_opt = std::fs::read_to_string(&path).ok();
@@ -1271,7 +1276,7 @@ mod tests {
         assert!(!loaded[1].words.is_empty());
 
         // Legacy JSON on disk without `words` still gets estimated word timings on load.
-        let legacy_path = core.issue_transcript_path(&local.id);
+        let legacy_path = core.issue_transcript_path(&local.id).expect("issue id");
         let legacy_json = r#"{"sentences":[{"id":"s0","speaker":null,"text_orig":"旧版字幕没有词级时间","text_trans":null,"coach_note":null,"t0":0.0,"t1":4.0,"skip_reason":null,"book_id":null,"book_title":null,"book_section":null,"book_sentence":null,"book_quote":null}],"highlight_ids":[]}"#;
         std::fs::write(&legacy_path, legacy_json).expect("write legacy");
         let legacy_loaded = core.podcast_transcript(local.id.clone());
