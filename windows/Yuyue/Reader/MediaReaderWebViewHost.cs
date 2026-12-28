@@ -634,6 +634,7 @@ public sealed class MediaReaderWebViewHost : IDisposable
             {
                 if (cts.IsCancellationRequested || _disposed) break;
                 var (results, _) = await MultiTranslateClient.Shared.TranslateBatchAsync(
+                    _library.Core,
                     provider,
                     creds,
                     texts,

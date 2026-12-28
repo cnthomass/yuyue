@@ -66,7 +66,10 @@ struct WebSearchAndTranslateTests {
         #expect(biliPricing.tier == .freeNoKey)
         #expect(!biliPricing.needsKey)
         #expect(biliPricing.defaultModel == "Index-Translate-35B-A3B")
-        let biliReq = try translateBuildRequest(
+        let coreDir = FileManager.default.temporaryDirectory.appending(path: "yuyue-translate-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: coreDir) }
+        let core = try YuyueCore.open(dataDir: coreDir.path(percentEncoded: false), deviceName: "Test", platform: "macos")
+        let biliReq = try core.translateBuildRequestChecked(
             provider: TranslateProviderConfig(
                 id: "bilibili_translate",
                 name: "bilibili 翻译",

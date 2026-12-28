@@ -1266,6 +1266,95 @@ fn build_openai_translate_request_inner(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EndpointRule {
+    /// Only this host (or empty, which uses the built-in default) may receive credentials.
+    Official(&'static [&'static str]),
+    /// User-configured endpoint; must be confirmed on this device and use HTTPS (loopback may be HTTP).
+    Custom,
+    /// No user secret is sent, or the field is not a URL (e.g. Tencent region).
+    Any,
+}
+
+fn provider_endpoint_rule(kind: TranslateProviderKind) -> EndpointRule {
+    match kind {
+        TranslateProviderKind::ZhipuFree => EndpointRule::Official(&["open.bigmodel.cn"]),
+        TranslateProviderKind::SiliconFlowFree => EndpointRule::Official(&["api.siliconflow.cn"]),
+        TranslateProviderKind::XiaomiMimo => EndpointRule::Official(&["api.xiaomimimo.com"]),
+        TranslateProviderKind::TencentHunyuan => EndpointRule::Official(&["api.hunyuan.cloud.tencent.com"]),
+        TranslateProviderKind::BaiduFanyi => EndpointRule::Official(&["fanyi-api.baidu.com"]),
+        TranslateProviderKind::CaiyunFanyi => EndpointRule::Official(&["api.interpreter.caiyunai.com"]),
+        TranslateProviderKind::NiuTrans => EndpointRule::Official(&["api.niutrans.com"]),
+        TranslateProviderKind::YoudaoFanyi => EndpointRule::Official(&["openapi.youdao.com"]),
+        TranslateProviderKind::DeepLFree => EndpointRule::Official(&["api-free.deepl.com", "api.deepl.com"]),
+        TranslateProviderKind::AliyunMt => EndpointRule::Official(&["mt.cn-hangzhou.aliyuncs.com"]),
+        TranslateProviderKind::DeepLx
+        | TranslateProviderKind::OpenAiCompatible
+        | TranslateProviderKind::CustomHttp
+        | TranslateProviderKind::MyMemory
+        | TranslateProviderKind::GoogleFree
+        | TranslateProviderKind::Lingva
+        | TranslateProviderKind::BilibiliTranslate
+        | TranslateProviderKind::MicrosoftEdge => EndpointRule::Custom,
+        _ => EndpointRule::Any,
+    }
+}
+
+fn url_host(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        Some(authority[..=end].to_string())
+    } else {
+        Some(authority.split(':').next()?.to_string())
+    }
+}
+
+fn is_loopback_url(raw: &str) -> bool {
+    matches!(url_host(raw).as_deref(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"))
+}
+
+fn validate_provider_endpoint(kind: TranslateProviderKind, endpoint: &str) -> Result<()> {
+    let ep = endpoint.trim();
+    if ep.is_empty() || kind == TranslateProviderKind::TencentTmt {
+        return Ok(());
+    }
+    validate_http_url(ep, "翻译接口地址", "Translation endpoint")?;
+    match provider_endpoint_rule(kind) {
+        EndpointRule::Official(hosts) => {
+            let https = ep.to_ascii_lowercase().starts_with("https://");
+            let host = url_host(ep);
+            if !https || !host.as_deref().is_some_and(|h| hosts.contains(&h)) {
+                return Err(CoreError::Invalid {
+                    detail: crate::i18n::tr(
+                        "该翻译引擎仅支持官方接口地址；需要使用其他地址时请改用「自定义 HTTP」引擎",
+                        "This translation engine only accepts its official endpoint; use Custom HTTP for another address.",
+                    ),
+                });
+            }
+        }
+        EndpointRule::Custom => {
+            let https = ep.to_ascii_lowercase().starts_with("https://");
+            if !https && !is_loopback_url(ep) {
+                return Err(CoreError::Invalid {
+                    detail: crate::i18n::tr(
+                        "携带密钥的翻译接口必须使用 HTTPS（本机地址除外）",
+                        "Translation endpoints that send credentials must use HTTPS (except localhost).",
+                    ),
+                });
+            }
+        }
+        EndpointRule::Any => {}
+    }
+    Ok(())
+}
+
+fn translate_endpoint_confirmation_key(id: &str) -> String {
+    format!("translate-endpoint-confirmed/{id}")
+}
+
 fn validate_http_url(raw: &str, label_zh: &str, label_en: &str) -> Result<String> {
     let trimmed = raw.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -1402,7 +1491,10 @@ fn provider_supports_target_lang(kind: TranslateProviderKind, canonical_to: &str
 }
 
 /// Builds a signed/formatted HTTP request for any supported translation provider.
-#[uniffi::export]
+///
+/// Not exported over UniFFI: native callers must go through
+/// `YuyueCore::translate_build_request_checked` so synced custom endpoints cannot be used
+/// without local confirmation.
 pub fn translate_build_request(
     provider: TranslateProviderConfig,
     credentials: TranslateCredentials,
@@ -1419,6 +1511,7 @@ pub fn translate_build_request(
     let from = normalize_lang(&source_lang);
     let to = normalize_lang(&target_lang);
     let to = if to == "auto" { "zh-Hans".to_string() } else { to };
+    validate_provider_endpoint(provider.kind, &provider.endpoint)?;
     if !provider_supports_target_lang(provider.kind, &to) {
         let lang_zh = bilibili_lang_name(&to);
         let lang_en = llm_lang_label(&to);
@@ -3647,6 +3740,45 @@ fn live_providers(store: &StoreReader) -> Result<Vec<TranslateProviderConfig>> {
 
 #[uniffi::export]
 impl YuyueCore {
+    /// Builds a translation request after proving that a custom endpoint was confirmed on this
+    /// device (settings sync carries provider definitions, but never a silent endpoint change for
+    /// credentials). Platforms call this instead of the free builder.
+    pub fn translate_build_request_checked(
+        &self,
+        provider: TranslateProviderConfig,
+        credentials: TranslateCredentials,
+        texts: Vec<String>,
+        source_lang: String,
+        target_lang: String,
+        timestamp_secs: i64,
+    ) -> Result<TranslateHttpRequest> {
+        validate_provider_endpoint(provider.kind, &provider.endpoint)?;
+        let ep = provider.endpoint.trim().to_string();
+        let id = provider.id.trim();
+        if !ep.is_empty() && provider_endpoint_rule(provider.kind) == EndpointRule::Custom && !id.is_empty() {
+            check_slug_id(id, "translate_provider")?;
+            let key = translate_endpoint_confirmation_key(id);
+            let confirmed = lock(&self.store).local_get(&key)?.and_then(|v| v.as_str().map(str::to_string));
+            if confirmed.as_deref() != Some(ep.as_str()) {
+                // A provider definition loaded from this device whose endpoint is not locally
+                // confirmed came from sync/snapshot. An unsaved edit (endpoint differs from the
+                // stored definition) is local input and may be tested before saving.
+                let fields = self.read_store()?.fields(&format!("{ENTITY_PREFIX}{id}"))?;
+                let stored_matches = read_provider(id, &fields)
+                    .is_some_and(|(_, p)| p.endpoint.trim() == ep.as_str());
+                if stored_matches || fields.is_empty() {
+                    return Err(CoreError::Invalid {
+                        detail: crate::i18n::tr(
+                            "该翻译接口地址来自其他设备，请先在本机设置中重新保存此翻译引擎",
+                            "This translation endpoint came from another device. Save this engine again on this device to confirm it.",
+                        ),
+                    });
+                }
+            }
+        }
+        translate_build_request(provider, credentials, texts, source_lang, target_lang, timestamp_secs)
+    }
+
     /// Synced preferred & secondary target language settings.
     pub fn translate_language_prefs(
         &self,
@@ -3745,6 +3877,7 @@ impl YuyueCore {
             });
         }
         let endpoint = provider.endpoint.trim().to_string();
+        validate_provider_endpoint(provider.kind, &endpoint)?;
         if provider.kind == TranslateProviderKind::CustomHttp {
             validate_http_url(&endpoint, "自定义翻译接口地址", "Custom translation endpoint")?;
             let hj = provider.headers_json.trim();
@@ -3813,6 +3946,11 @@ impl YuyueCore {
             fields.push(("order", json!(next_provider_order(&store)?)));
         }
         store.set_fields(&format!("{ENTITY_PREFIX}{id}"), &fields)?;
+        if provider_endpoint_rule(provider.kind) == EndpointRule::Custom && !endpoint.is_empty() {
+            store.local_set(&translate_endpoint_confirmation_key(&id), &json!(endpoint))?;
+        } else {
+            store.local_delete(&translate_endpoint_confirmation_key(&id))?;
+        }
 
         let stored = store.fields(&format!("{ENTITY_PREFIX}{id}"))?;
         read_provider(&id, &stored)
@@ -3825,7 +3963,9 @@ impl YuyueCore {
         check_slug_id(&id, "translate_provider")?;
         let mut store = lock(&self.store);
         ensure_seeded(&mut store)?;
-        store.set(&format!("{ENTITY_PREFIX}{id}"), "deleted", json!(true))
+        store.set(&format!("{ENTITY_PREFIX}{id}"), "deleted", json!(true))?;
+        store.local_delete(&translate_endpoint_confirmation_key(&id))?;
+        Ok(())
     }
 
     /// Persists the priority/display order of translation providers by ID list.
@@ -4602,5 +4742,71 @@ mod tests {
         assert!(yd_ok.ok);
         assert_eq!(yd_ok.phonetic.as_deref(), Some("ˌserənˈdɪpəti"));
         assert_eq!(yd_ok.dict.len(), 1);
+    }
+
+    #[test]
+    fn official_providers_reject_foreign_endpoints() {
+        let mut provider = empty_provider(TranslateProviderKind::ZhipuFree);
+        provider.endpoint = "https://evil.example/v1".into();
+        let creds = TranslateCredentials { api_key: "secret".into(), ..Default::default() };
+        assert!(translate_build_request(provider.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+        provider.endpoint = "http://open.bigmodel.cn/v1".into();
+        assert!(translate_build_request(provider.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+        provider.endpoint = "https://open.bigmodel.cn/v1".into();
+        assert!(translate_build_request(provider, creds, vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+    }
+
+    #[test]
+    fn mirror_endpoints_require_https_except_loopback() {
+        for kind in [
+            TranslateProviderKind::GoogleFree,
+            TranslateProviderKind::Lingva,
+            TranslateProviderKind::BilibiliTranslate,
+            TranslateProviderKind::MicrosoftEdge,
+        ] {
+            let mut provider = empty_provider(kind);
+            provider.endpoint = "http://mirror.example.com".into();
+            assert!(translate_build_request(
+                provider.clone(),
+                TranslateCredentials { bearer_token: "tok".into(), ..Default::default() },
+                vec!["hello".into()], "en".into(), "zh-Hans".into(), 0,
+            ).is_err(), "{kind:?} must reject plain http custom endpoint");
+            provider.endpoint = "http://127.0.0.1:8080".into();
+            assert!(validate_provider_endpoint(kind, &provider.endpoint).is_ok(), "{kind:?} allows loopback");
+        }
+    }
+
+    #[test]
+    fn custom_endpoint_needs_local_confirmation_and_https() {
+        let dir = std::env::temp_dir().join(format!("yy-translate-confirm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = crate::api::YuyueCore::open(dir.join("lib").to_string_lossy().into_owned(), "dev".into(), "ios".into()).unwrap();
+        let mut provider = empty_provider(TranslateProviderKind::OpenAiCompatible);
+        provider.name = "Relay".into();
+        provider.endpoint = "http://relay.example/v1".into();
+        let creds = TranslateCredentials { api_key: "secret".into(), ..Default::default() };
+        assert!(core.save_translate_provider(provider.clone()).is_err());
+        provider.endpoint = "https://relay.example/v1".into();
+        let saved = core.save_translate_provider(provider.clone()).unwrap();
+        assert!(core.translate_build_request_checked(saved.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        // A local unsaved edit (endpoint differs from the stored definition) may be tested.
+        let mut edited = saved.clone();
+        edited.endpoint = "https://other.example/v1".into();
+        assert!(core.translate_build_request_checked(edited, creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        // A synced/snapshot tamper changes the stored endpoint without local confirmation.
+        let mut remote = saved.clone();
+        remote.endpoint = "https://evil.example/v1".into();
+        crate::api::lock(&core.store)
+            .set_fields(&format!("{ENTITY_PREFIX}{}", saved.id), &[("endpoint", json!(remote.endpoint))])
+            .unwrap();
+        assert!(core.translate_build_request_checked(remote, creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+        // Local deepseek-style localhost HTTP is allowed for DeepLX after saving.
+        let mut local = empty_provider(TranslateProviderKind::DeepLx);
+        local.name = "Local DeepLX".into();
+        local.endpoint = "http://127.0.0.1:1188/translate".into();
+        let saved_local = core.save_translate_provider(local.clone()).unwrap();
+        assert!(core.translate_build_request_checked(saved_local, TranslateCredentials::default(), vec!["hi".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

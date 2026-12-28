@@ -3771,7 +3771,7 @@ public sealed partial class ReaderPaneView
             TranslateSingleOutcome res;
             try
             {
-                res = await MultiTranslateClient.Shared.ExecuteAsync(prov, _library.GetTranslateCredentials(prov.Id), [orig], "auto", targetLang, ct);
+                res = await MultiTranslateClient.Shared.ExecuteAsync(_library.Core, prov, _library.GetTranslateCredentials(prov.Id), [orig], "auto", targetLang, ct);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex)
@@ -4106,6 +4106,7 @@ public sealed partial class ReaderPaneView
                 try
                 {
                     (batchOut, err) = await MultiTranslateClient.Shared.TranslateBatchAsync(
+                        _library.Core,
                         prov,
                         _library.GetTranslateCredentials(prov.Id),
                         uncached.Select(u => u.Text).ToArray(),

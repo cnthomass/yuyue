@@ -1550,7 +1550,7 @@ public sealed partial class SettingsView
                     tb.Foreground = t3BrushWin;
                     tb.Text = L10n.T("测试中…");
                 }
-                var res = await MultiTranslateClient.Shared.ExecuteAsync(prov, _library.GetTranslateCredentials(prov.Id), ["Hello world"], "en", "zh-Hans");
+                var res = await MultiTranslateClient.Shared.ExecuteAsync(_library.Core, prov, _library.GetTranslateCredentials(prov.Id), ["Hello world"], "en", "zh-Hans");
                 if (statusBadges.TryGetValue(prov.Id, out var tbDone))
                 {
                     if (res.Ok && res.Translations.Length > 0)

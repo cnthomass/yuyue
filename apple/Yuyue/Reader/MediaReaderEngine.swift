@@ -1716,6 +1716,7 @@ final class MediaReaderController: NSObject, WKNavigationDelegate, CompanionHost
         for provider in queue {
             if Task.isCancelled { break }
             let res = await MultiEngineTranslator.translateBatch(
+                core: core,
                 provider: provider,
                 texts: texts,
                 targetLang: targetLang,

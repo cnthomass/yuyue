@@ -106,7 +106,6 @@ import uniffi.yuyue_core.TranslatePricingTier
 import uniffi.yuyue_core.TranslateProviderConfig
 import uniffi.yuyue_core.TranslateProviderKind
 import uniffi.yuyue_core.YuyueCore
-import uniffi.yuyue_core.translateBuildRequest
 import uniffi.yuyue_core.translateDetectSourceLang
 import uniffi.yuyue_core.translateEdgeAuthRequest
 import uniffi.yuyue_core.translateParseEdgeAuthResponse
@@ -392,6 +391,7 @@ object TranslateHttpClient {
     }
 
     suspend fun execute(
+        core: YuyueCore,
         provider: TranslateProviderConfig,
         credentials: TranslateCredentials,
         texts: List<String>,
@@ -399,9 +399,9 @@ object TranslateHttpClient {
         targetLang: String,
     ): TranslateSingleOutcome {
         val t0 = System.currentTimeMillis()
-        val first = executeOnce(provider, credentials, texts, sourceLang, targetLang, forceRefreshToken = false)
+        val first = executeOnce(core, provider, credentials, texts, sourceLang, targetLang, forceRefreshToken = false)
         if (!first.ok && provider.kind == TranslateProviderKind.MICROSOFT_EDGE && first.retriableAuth) {
-            val second = executeOnce(provider, credentials, texts, sourceLang, targetLang, forceRefreshToken = true)
+            val second = executeOnce(core, provider, credentials, texts, sourceLang, targetLang, forceRefreshToken = true)
             return second.toOutcome(System.currentTimeMillis() - t0)
         }
         return first.toOutcome(System.currentTimeMillis() - t0)
@@ -425,6 +425,7 @@ object TranslateHttpClient {
     }
 
     private suspend fun executeOnce(
+        core: YuyueCore,
         provider: TranslateProviderConfig,
         credentials: TranslateCredentials,
         texts: List<String>,
@@ -446,7 +447,7 @@ object TranslateHttpClient {
         }
 
         val spec = try {
-            translateBuildRequest(
+            core.translateBuildRequestChecked(
                 provider = provider,
                 credentials = creds,
                 texts = texts,
@@ -526,6 +527,7 @@ object TranslateHttpClient {
     }
 
     suspend fun translateBatch(
+        core: YuyueCore,
         provider: TranslateProviderConfig,
         texts: List<String>,
         targetLang: String,
@@ -549,7 +551,7 @@ object TranslateHttpClient {
                     end++
                 }
                 val slice = texts.subList(offset, end)
-                val res = execute(provider, creds, slice, "auto", targetLang)
+                val res = execute(core, provider, creds, slice, "auto", targetLang)
                 if (res.ok) {
                     var wrote = false
                     res.translations.forEachIndexed { idx, tr ->
@@ -572,7 +574,7 @@ object TranslateHttpClient {
                 val slice = texts.subList(offset, end)
                 val results = coroutineScope {
                     slice.mapIndexed { idx, txt ->
-                        async { idx to execute(provider, creds, listOf(txt), "auto", targetLang) }
+                        async { idx to execute(core, provider, creds, listOf(txt), "auto", targetLang) }
                     }.awaitAll()
                 }
                 var anyOk = false
@@ -762,7 +764,7 @@ fun MultiTranslateSheet(
     }
 
     suspend fun executeProvider(prov: TranslateProviderConfig, query: String, src: String, dst: String): TranslateSingleOutcome =
-        TranslateHttpClient.execute(prov, TranslatePrefs.credentials(prov.id), listOf(query), src, dst)
+        TranslateHttpClient.execute(model.core, prov, TranslatePrefs.credentials(prov.id), listOf(query), src, dst)
 
     fun retryProvider(row: TranslateEngineRow) {
         if (row.id == "__companion_ai") {
@@ -1367,7 +1369,7 @@ fun TranslateSettingsSection(core: YuyueCore) {
         pingJobs.remove(prov.id)?.cancel()
         pingStates = pingStates + (prov.id to TranslatePingState.Busy)
         pingJobs[prov.id] = scope.launch {
-            val res = TranslateHttpClient.execute(prov, TranslatePrefs.credentials(prov.id), listOf("Hello world"), "en", "zh-Hans")
+            val res = TranslateHttpClient.execute(core, prov, TranslatePrefs.credentials(prov.id), listOf("Hello world"), "en", "zh-Hans")
             pingStates = pingStates + (
                 prov.id to if (res.ok && res.translations.isNotEmpty()) {
                     TranslatePingState.Ok(res.latencyMs)
@@ -2211,7 +2213,7 @@ private fun TranslateProviderAddSheet(
                                 val draft = buildDraft()
                                 val creds = TranslateCredentials(apiKey.trim(), apiSecret.trim(), "")
                                 checkJob = scope.launch {
-                                    val res = TranslateHttpClient.execute(draft, creds, listOf("Hello world"), "en", "zh-Hans")
+                                    val res = TranslateHttpClient.execute(core, draft, creds, listOf("Hello world"), "en", "zh-Hans")
                                     if (checkGen != gen) return@launch
                                     checking = false
                                     if (res.ok && res.translations.isNotEmpty()) saveNow(res.latencyMs)
@@ -2338,7 +2340,7 @@ private fun TranslateProviderEditSheet(
                             val cfg = currentConfig()
                             val creds = TranslateCredentials(apiKey.trim(), apiSecret.trim(), "")
                             pingJob = scope.launch {
-                                val res = TranslateHttpClient.execute(cfg, creds, listOf("Hello world"), "en", "zh-Hans")
+                                val res = TranslateHttpClient.execute(core, cfg, creds, listOf("Hello world"), "en", "zh-Hans")
                                 if (pingGen != gen) return@launch
                                 ping = if (res.ok && res.translations.isNotEmpty()) TranslatePingState.Ok(res.latencyMs)
                                 else TranslatePingState.Failed(res.errorMessage ?: t("连接失败"))

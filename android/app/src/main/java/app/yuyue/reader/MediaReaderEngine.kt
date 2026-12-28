@@ -1704,6 +1704,7 @@ class MediaReaderController(
 
         for (provider in queue) {
             val (res, _) = TranslateHttpClient.translateBatch(
+                core = core,
                 provider = provider,
                 texts = texts,
                 targetLang = targetLang,

@@ -320,7 +320,8 @@ actor TranslateHttpClient {
         credentials: TranslateCredentials,
         texts: [String],
         sourceLang: String,
-        targetLang: String
+        targetLang: String,
+        core: YuyueCore
     ) async -> TranslateSingleOutcome {
         let start = ContinuousClock.now
         let result = await executeOnce(
@@ -329,7 +330,8 @@ actor TranslateHttpClient {
             texts: texts,
             sourceLang: sourceLang,
             targetLang: targetLang,
-            forceRefreshToken: false
+            forceRefreshToken: false,
+            core: core
         )
         if !result.ok, provider.kind == .microsoftEdge, result.retriableAuth {
             let retried = await executeOnce(
@@ -338,7 +340,8 @@ actor TranslateHttpClient {
                 texts: texts,
                 sourceLang: sourceLang,
                 targetLang: targetLang,
-                forceRefreshToken: true
+                forceRefreshToken: true,
+                core: core
             )
             return retried.outcome(since: start)
         }
@@ -372,7 +375,8 @@ actor TranslateHttpClient {
         texts: [String],
         sourceLang: String,
         targetLang: String,
-        forceRefreshToken: Bool
+        forceRefreshToken: Bool,
+        core: YuyueCore
     ) async -> RawAttempt {
         var creds = credentials
         if provider.kind == .microsoftEdge {
@@ -386,7 +390,7 @@ actor TranslateHttpClient {
 
         let spec: TranslateHttpRequest
         do {
-            spec = try translateBuildRequest(
+            spec = try core.translateBuildRequestChecked(
                 provider: provider,
                 credentials: creds,
                 texts: texts,
@@ -474,6 +478,7 @@ actor TranslateHttpClient {
 @MainActor
 enum MultiEngineTranslator {
     static func translateBatch(
+        core: YuyueCore,
         provider: TranslateProviderConfig,
         texts: [String],
         targetLang: String,
@@ -503,7 +508,8 @@ enum MultiEngineTranslator {
                     credentials: creds,
                     texts: slice,
                     sourceLang: "auto",
-                    targetLang: targetLang
+                    targetLang: targetLang,
+                    core: core
                 )
                 if res.ok {
                     var wrote = false
@@ -539,7 +545,8 @@ enum MultiEngineTranslator {
                                 credentials: creds,
                                 texts: [text],
                                 sourceLang: "auto",
-                                targetLang: targetLang
+                                targetLang: targetLang,
+                                core: core
                             )
                             return (localIdx, res)
                         }
@@ -1290,7 +1297,8 @@ struct MultiTranslateView: View {
                     credentials: creds,
                     texts: [trimmed],
                     sourceLang: source,
-                    targetLang: target
+                    targetLang: target,
+                    core: core
                 )
                 guard gen == runGeneration else { return }
                 if res.ok, source == "auto", let det = res.detectedLang, !det.isEmpty, det != "auto" {
@@ -1335,7 +1343,8 @@ struct MultiTranslateView: View {
                 credentials: creds,
                 texts: [trimmed],
                 sourceLang: source,
-                targetLang: target
+                targetLang: target,
+                core: core
             )
             guard gen == runGeneration, let idx = items.firstIndex(where: { $0.id == provider.id }) else { return }
             if res.ok, source == "auto", let det = res.detectedLang, !det.isEmpty, det != "auto" {
@@ -1570,7 +1579,7 @@ struct TranslateSettingsSection: View {
                         isDropTarget: dropTargetID == provider.id,
                         onMoveUp: { move(at: idx, by: -1) },
                         onMoveDown: { move(at: idx, by: 1) },
-                        onTest: { focus.ping(provider) },
+                        onTest: { focus.ping(provider, core: core) },
                         onSelect: { focus.selected = .translate(provider.id) },
                         onToggle: { on in toggle(provider, enabled: on) },
                         onRemove: { remove(provider) }
@@ -1826,7 +1835,8 @@ struct TranslateSettingsSection: View {
                 credentials: creds,
                 texts: ["Hello world"],
                 sourceLang: "en",
-                targetLang: "zh-Hans"
+                targetLang: "zh-Hans",
+                core: core
             )
             if res.ok, !res.translations.isEmpty {
                 pingStates[id] = .ok(res.latencyMs)
@@ -2206,7 +2216,7 @@ struct TranslateProviderInspectorPanel: View {
                             }
                         } action: {
                             persist(resetPing: false, announce: false)
-                            focus.ping(currentConfig)
+                            focus.ping(currentConfig, core: core)
                         }
                     }
                     PanelDestructive(String(localized: "移除 \(displayName)")) {
@@ -2867,7 +2877,8 @@ private struct TranslateProviderAddSheet: View {
                 credentials: creds,
                 texts: ["Hello world"],
                 sourceLang: "en",
-                targetLang: "zh-Hans"
+                targetLang: "zh-Hans",
+                core: core
             )
             guard !Task.isCancelled, gen == checkGeneration, step == .form(kind) else { return }
             checkTask = nil
@@ -3019,7 +3030,8 @@ private struct TranslateProviderEditSheet: View {
                 credentials: creds,
                 texts: ["Hello world"],
                 sourceLang: "en",
-                targetLang: "zh-Hans"
+                targetLang: "zh-Hans",
+                core: core
             )
             if res.ok, !res.translations.isEmpty {
                 ping = .ok(res.latencyMs)
