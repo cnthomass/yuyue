@@ -1300,20 +1300,63 @@ fn provider_endpoint_rule(kind: TranslateProviderKind) -> EndpointRule {
     }
 }
 
+fn is_default_provider_endpoint(kind: TranslateProviderKind, endpoint: &str) -> bool {
+    let ep = endpoint.trim();
+    if ep.is_empty() {
+        return true;
+    }
+    let trimmed = ep.trim_end_matches('/');
+    match kind {
+        TranslateProviderKind::Lingva => trimmed.eq_ignore_ascii_case(DEFAULT_LINGVA_BASE),
+        TranslateProviderKind::GoogleFree => trimmed.eq_ignore_ascii_case(DEFAULT_GOOGLE_BASE),
+        TranslateProviderKind::MyMemory => trimmed.eq_ignore_ascii_case(DEFAULT_MYMEMORY_BASE),
+        TranslateProviderKind::BilibiliTranslate => {
+            trimmed.eq_ignore_ascii_case(DEFAULT_BILIBILI_TRANSLATE_URL)
+                || trimmed.eq_ignore_ascii_case("https://index-translate.bilibili.com/v1")
+        }
+        TranslateProviderKind::MicrosoftEdge => {
+            trimmed.eq_ignore_ascii_case(DEFAULT_BING_WEB_URL)
+                || trimmed.eq_ignore_ascii_case("https://api-edge.cognitive.microsofttranslator.com")
+        }
+        _ => false,
+    }
+}
+
 fn url_host(raw: &str) -> Option<String> {
     let lower = raw.trim().to_ascii_lowercase();
     let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
     let authority = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    if authority.is_empty() || authority.contains('\\') {
+        return None;
+    }
     if authority.starts_with('[') {
         let end = authority.find(']')?;
         Some(authority[..=end].to_string())
     } else {
-        Some(authority.split(':').next()?.to_string())
+        let host = authority.split(':').next()?;
+        (!host.is_empty()).then(|| host.to_string())
     }
 }
 
-fn is_loopback_url(raw: &str) -> bool {
-    matches!(url_host(raw).as_deref(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"))
+fn is_local_or_lan_url(raw: &str) -> bool {
+    let Some(host) = url_host(raw) else { return false };
+    let bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(&host);
+    if bare == "localhost"
+        || (!bare.starts_with('.') && (bare.ends_with(".localhost") || bare.ends_with(".local")))
+    {
+        return true;
+    }
+    match bare.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return v4.is_loopback() || v4.is_private() || v4.is_link_local();
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+        }
+        Err(_) => false,
+    }
 }
 
 fn validate_provider_endpoint(kind: TranslateProviderKind, endpoint: &str) -> Result<()> {
@@ -1337,11 +1380,11 @@ fn validate_provider_endpoint(kind: TranslateProviderKind, endpoint: &str) -> Re
         }
         EndpointRule::Custom => {
             let https = ep.to_ascii_lowercase().starts_with("https://");
-            if !https && !is_loopback_url(ep) {
+            if !https && !is_local_or_lan_url(ep) {
                 return Err(CoreError::Invalid {
                     detail: crate::i18n::tr(
-                        "携带密钥的翻译接口必须使用 HTTPS（本机地址除外）",
-                        "Translation endpoints that send credentials must use HTTPS (except localhost).",
+                        "自定义翻译接口必须使用 HTTPS（本机或局域网地址除外）",
+                        "Custom translation endpoints must use HTTPS (except localhost or local network addresses).",
                     ),
                 });
             }
@@ -1351,8 +1394,38 @@ fn validate_provider_endpoint(kind: TranslateProviderKind, endpoint: &str) -> Re
     Ok(())
 }
 
+const ENDPOINT_CONFIRM_MIGRATED_KEY: &str = "translate-endpoint-confirmed/_migrated";
+
 fn translate_endpoint_confirmation_key(id: &str) -> String {
     format!("translate-endpoint-confirmed/{id}")
+}
+
+/// One-time migration for libraries upgraded from versions before per-device endpoint confirmation
+/// existed: custom endpoints whose winning CRDT register was written by THIS device are confirmed
+/// automatically so existing local setups keep working, while remote-synced endpoints still
+/// require explicit local confirmation.
+pub(crate) fn migrate_endpoint_confirmations(store: &mut Store) -> Result<()> {
+    if store.local_get(ENDPOINT_CONFIRM_MIGRATED_KEY)?.is_some() {
+        return Ok(());
+    }
+    let this_device = store.device().to_string();
+    for (entity, fields) in store.entities(ENTITY_PREFIX)? {
+        let Some(id) = entity.strip_prefix(ENTITY_PREFIX) else { continue };
+        let Some((_, provider)) = read_provider(id, &fields) else { continue };
+        let ep = provider.endpoint.trim();
+        if is_default_provider_endpoint(provider.kind, ep)
+            || provider_endpoint_rule(provider.kind) != EndpointRule::Custom
+            || validate_provider_endpoint(provider.kind, ep).is_err()
+        {
+            continue;
+        }
+        let Some(hlc) = store.stamp_of(&entity, "endpoint")? else { continue };
+        if crate::store::is_canonical_hlc(&hlc, &this_device) {
+            store.local_set(&translate_endpoint_confirmation_key(id), &json!(ep))?;
+        }
+    }
+    store.local_set(ENDPOINT_CONFIRM_MIGRATED_KEY, &json!(true))?;
+    Ok(())
 }
 
 fn validate_http_url(raw: &str, label_zh: &str, label_en: &str) -> Result<String> {
@@ -3755,7 +3828,10 @@ impl YuyueCore {
         validate_provider_endpoint(provider.kind, &provider.endpoint)?;
         let ep = provider.endpoint.trim().to_string();
         let id = provider.id.trim();
-        if !ep.is_empty() && provider_endpoint_rule(provider.kind) == EndpointRule::Custom && !id.is_empty() {
+        if !is_default_provider_endpoint(provider.kind, &ep)
+            && provider_endpoint_rule(provider.kind) == EndpointRule::Custom
+            && !id.is_empty()
+        {
             check_slug_id(id, "translate_provider")?;
             let key = translate_endpoint_confirmation_key(id);
             let confirmed = lock(&self.store).local_get(&key)?.and_then(|v| v.as_str().map(str::to_string));
@@ -3922,14 +3998,28 @@ impl YuyueCore {
         ensure_seeded(&mut store)?;
 
         let existing_id = provider.id.trim();
-        let (id, is_new) = if existing_id.is_empty() {
-            (new_hex_id(), true)
+        let (id, is_new, prev_live) = if existing_id.is_empty() {
+            (new_hex_id(), true, None)
         } else {
             check_slug_id(existing_id, "translate_provider")?;
             let existing = store.fields(&format!("{ENTITY_PREFIX}{existing_id}"))?;
-            let is_live = read_provider(existing_id, &existing).is_some();
-            (existing_id.to_string(), !is_live)
+            let prev = read_provider(existing_id, &existing).map(|(_, p)| p);
+            (existing_id.to_string(), prev.is_none(), prev)
         };
+
+        let trimmed_headers = provider.headers_json.trim();
+        let trimmed_body = provider.body_template.trim();
+        let trimmed_path = provider.result_json_path.trim();
+        let is_toggle_only = prev_live.as_ref().is_some_and(|prev| {
+            prev.enabled != provider.enabled
+                && prev.name == name
+                && prev.kind == provider.kind
+                && prev.endpoint.trim() == endpoint
+                && prev.http_method.trim().eq_ignore_ascii_case(&http_method)
+                && prev.headers_json.trim() == trimmed_headers
+                && prev.body_template.trim() == trimmed_body
+                && prev.result_json_path.trim() == trimmed_path
+        });
 
         let mut fields = vec![
             ("name", json!(name)),
@@ -3937,17 +4027,22 @@ impl YuyueCore {
             ("enabled", json!(provider.enabled)),
             ("endpoint", json!(endpoint)),
             ("httpMethod", json!(http_method)),
-            ("headersJson", json!(provider.headers_json.trim())),
-            ("bodyTemplate", json!(provider.body_template.trim())),
-            ("resultJsonPath", json!(provider.result_json_path.trim())),
+            ("headersJson", json!(trimmed_headers)),
+            ("bodyTemplate", json!(trimmed_body)),
+            ("resultJsonPath", json!(trimmed_path)),
             ("deleted", json!(false)),
         ];
         if is_new {
             fields.push(("order", json!(next_provider_order(&store)?)));
         }
         store.set_fields(&format!("{ENTITY_PREFIX}{id}"), &fields)?;
-        if provider_endpoint_rule(provider.kind) == EndpointRule::Custom && !endpoint.is_empty() {
-            store.local_set(&translate_endpoint_confirmation_key(&id), &json!(endpoint))?;
+        if provider_endpoint_rule(provider.kind) == EndpointRule::Custom
+            && !is_default_provider_endpoint(provider.kind, &endpoint)
+        {
+            // Flipping the list enable switch must not silently confirm an unreviewed remote URL.
+            if !is_toggle_only {
+                store.local_set(&translate_endpoint_confirmation_key(&id), &json!(endpoint))?;
+            }
         } else {
             store.local_delete(&translate_endpoint_confirmation_key(&id))?;
         }
@@ -4757,7 +4852,7 @@ mod tests {
     }
 
     #[test]
-    fn mirror_endpoints_require_https_except_loopback() {
+    fn mirror_endpoints_require_https_except_local_or_lan() {
         for kind in [
             TranslateProviderKind::GoogleFree,
             TranslateProviderKind::Lingva,
@@ -4765,15 +4860,128 @@ mod tests {
             TranslateProviderKind::MicrosoftEdge,
         ] {
             let mut provider = empty_provider(kind);
-            provider.endpoint = "http://mirror.example.com".into();
-            assert!(translate_build_request(
-                provider.clone(),
-                TranslateCredentials { bearer_token: "tok".into(), ..Default::default() },
-                vec!["hello".into()], "en".into(), "zh-Hans".into(), 0,
-            ).is_err(), "{kind:?} must reject plain http custom endpoint");
-            provider.endpoint = "http://127.0.0.1:8080".into();
-            assert!(validate_provider_endpoint(kind, &provider.endpoint).is_ok(), "{kind:?} allows loopback");
+            for bad in [
+                "http://mirror.example.com",
+                "http://8.8.8.8:8080",
+                "http://evil.local.example.com",
+                "http://.local:8080",
+                "http://127.0.0.1\\@evil.example",
+            ] {
+                provider.endpoint = bad.into();
+                assert!(translate_build_request(
+                    provider.clone(),
+                    TranslateCredentials { bearer_token: "tok".into(), ..Default::default() },
+                    vec!["hello".into()], "en".into(), "zh-Hans".into(), 0,
+                ).is_err(), "{kind:?} must reject plain http endpoint {bad}");
+            }
+            for good in [
+                "http://127.0.0.1:8080",
+                "http://localhost:11434/v1",
+                "http://[::1]:8080",
+                "http://192.168.1.50:11434/v1",
+                "http://10.0.0.8:1188/translate",
+                "http://172.16.0.10:5000",
+                "http://mac-mini.local:11434/v1",
+                "http://[fd00::1]:11434/v1",
+            ] {
+                provider.endpoint = good.into();
+                assert!(validate_provider_endpoint(kind, &provider.endpoint).is_ok(), "{kind:?} allows local/LAN {good}");
+            }
         }
+    }
+
+    #[test]
+    fn default_lingva_and_legacy_local_endpoints_work_without_reconfirm() {
+        let dir = std::env::temp_dir().join(format!("yy-translate-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib_dir = dir.join("lib");
+        std::fs::create_dir_all(&lib_dir).unwrap();
+
+        // Simulate a pre-upgrade library (v0.3.2): locally saved OpenAI relay + synced remote relay,
+        // neither having any `translate-endpoint-confirmed/*` entries in local_kv yet.
+        let (local_id, remote_id) = {
+            let mut store = Store::open(&lib_dir.join("library.db")).unwrap();
+            let local_id = "local_relay";
+            store.set_fields(
+                &format!("{ENTITY_PREFIX}{local_id}"),
+                &[
+                    ("name", json!("Local Relay")),
+                    ("kind", json!(TranslateProviderKind::OpenAiCompatible)),
+                    ("enabled", json!(true)),
+                    ("endpoint", json!("https://api.deepseek.com/v1")),
+                    ("order", json!(1.0)),
+                    ("deleted", json!(false)),
+                ],
+            ).unwrap();
+            let remote_id = "remote_relay";
+            let other = Store::in_memory("other_dev", Box::new(|| 1_700_000_000_000)).unwrap();
+            let mut other = other;
+            other.set_fields(
+                &format!("{ENTITY_PREFIX}{remote_id}"),
+                &[
+                    ("name", json!("Remote Relay")),
+                    ("kind", json!(TranslateProviderKind::OpenAiCompatible)),
+                    ("enabled", json!(true)),
+                    ("endpoint", json!("https://remote.example/v1")),
+                    ("order", json!(2.0)),
+                    ("deleted", json!(false)),
+                ],
+            ).unwrap();
+            let batch = other.export(&crate::store::Version::new()).unwrap();
+            store.import(&batch).unwrap();
+            (local_id.to_string(), remote_id.to_string())
+        };
+
+        let core = crate::api::YuyueCore::open(lib_dir.to_string_lossy().into_owned(), "dev".into(), "ios".into()).unwrap();
+        let creds = TranslateCredentials { api_key: "secret".into(), ..Default::default() };
+
+        // Built-in default Lingva (with default endpoint `https://lingva.ml`) works out of the box.
+        let lingva = default_providers().into_iter().find(|p| p.id == "lingva").unwrap();
+        assert!(core.translate_build_request_checked(lingva, TranslateCredentials::default(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+
+        let providers = core.translate_providers().unwrap();
+        let local_prov = providers.iter().find(|p| p.id == local_id).unwrap().clone();
+        let remote_prov = providers.iter().find(|p| p.id == remote_id).unwrap().clone();
+
+        // Legacy endpoint authored on this device migrated cleanly and keeps working.
+        assert!(core.translate_build_request_checked(local_prov, creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        // Endpoint synced from another device still requires explicit local confirmation.
+        assert!(core.translate_build_request_checked(remote_prov.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+
+        // Toggling `enabled` in the list must NOT silently confirm the unreviewed remote endpoint.
+        let mut toggled = remote_prov.clone();
+        toggled.enabled = false;
+        let toggled = core.save_translate_provider(toggled).unwrap();
+        assert!(core.translate_build_request_checked(toggled.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+        let mut toggled_back = toggled;
+        toggled_back.enabled = true;
+        let toggled_back = core.save_translate_provider(toggled_back).unwrap();
+        assert!(core.translate_build_request_checked(toggled_back.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+
+        // Explicitly re-saving in the provider editor (same `enabled`) confirms it on this device.
+        let confirmed = core.save_translate_provider(toggled_back).unwrap();
+        assert!(core.translate_build_request_checked(confirmed, creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+
+        // A custom endpoint arriving via snapshot after migration must NOT be trusted, even across reopen.
+        let src = crate::api::YuyueCore::open(dir.join("src").to_string_lossy().into_owned(), "src".into(), "macos".into()).unwrap();
+        let mut snap_prov = empty_provider(TranslateProviderKind::OpenAiCompatible);
+        snap_prov.id = String::new();
+        snap_prov.name = "From Snapshot".into();
+        snap_prov.endpoint = "https://snap.example/v1".into();
+        let snap_saved = src.save_translate_provider(snap_prov).unwrap();
+        let snap_path = dir.join("settings.yuyue").to_string_lossy().into_owned();
+        src.make_snapshot(
+            snap_path.clone(),
+            crate::snapshot::SnapshotParts { progress: false, notes: false, words: false, settings: true, files: false },
+        ).unwrap();
+        core.restore_snapshot(snap_path, false).unwrap();
+        let restored = core.translate_providers().unwrap().into_iter().find(|p| p.id == snap_saved.id).unwrap();
+        assert!(core.translate_build_request_checked(restored.clone(), creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+        drop(core);
+        let reopened = crate::api::YuyueCore::open(lib_dir.to_string_lossy().into_owned(), "dev".into(), "ios".into()).unwrap();
+        assert!(reopened.translate_build_request_checked(restored, creds, vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4782,6 +4990,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let core = crate::api::YuyueCore::open(dir.join("lib").to_string_lossy().into_owned(), "dev".into(), "ios".into()).unwrap();
+        // Default Lingva on a fresh install succeeds before any providers are seeded in the DB.
+        let lingva = core.translate_providers().unwrap().into_iter().find(|p| p.id == "lingva").unwrap();
+        assert!(core.translate_build_request_checked(lingva, TranslateCredentials::default(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+
         let mut provider = empty_provider(TranslateProviderKind::OpenAiCompatible);
         provider.name = "Relay".into();
         provider.endpoint = "http://relay.example/v1".into();
@@ -4801,12 +5013,14 @@ mod tests {
             .set_fields(&format!("{ENTITY_PREFIX}{}", saved.id), &[("endpoint", json!(remote.endpoint))])
             .unwrap();
         assert!(core.translate_build_request_checked(remote, creds.clone(), vec!["hello".into()], "en".into(), "zh-Hans".into(), 0).is_err());
-        // Local deepseek-style localhost HTTP is allowed for DeepLX after saving.
-        let mut local = empty_provider(TranslateProviderKind::DeepLx);
-        local.name = "Local DeepLX".into();
-        local.endpoint = "http://127.0.0.1:1188/translate".into();
-        let saved_local = core.save_translate_provider(local.clone()).unwrap();
-        assert!(core.translate_build_request_checked(saved_local, TranslateCredentials::default(), vec!["hi".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        // Localhost and LAN HTTP are allowed for self-hosted DeepLX / Ollama after saving.
+        for ep in ["http://127.0.0.1:1188/translate", "http://192.168.1.50:1188/translate"] {
+            let mut local = empty_provider(TranslateProviderKind::DeepLx);
+            local.name = "Local DeepLX".into();
+            local.endpoint = ep.into();
+            let saved_local = core.save_translate_provider(local).unwrap();
+            assert!(core.translate_build_request_checked(saved_local, TranslateCredentials::default(), vec!["hi".into()], "en".into(), "zh-Hans".into(), 0).is_ok());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

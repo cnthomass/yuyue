@@ -1417,6 +1417,9 @@ mod tests {
         assert!(!crate::book::safe_cover_path("../../escape.jpg"));
         assert!(!crate::book::safe_cover_path("/etc/passwd.jpg"));
         assert!(!crate::book::safe_cover_path("sub/../../x.png"));
+        assert!(!crate::book::safe_cover_path("C:/Windows/win.jpg"));
+        assert!(!crate::book::safe_cover_path("D:cover.png"));
+        assert!(!crate::book::safe_cover_path("cover\n.jpg"));
         assert!(!crate::book::safe_cover_path("cover.txt"));
         assert!(crate::book::safe_cover_path("cover.jpg"));
         assert!(crate::book::safe_cover_path("cover.bmp"));

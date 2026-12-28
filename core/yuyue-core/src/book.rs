@@ -123,7 +123,11 @@ pub fn txt_options(dir: &Path) -> TxtOptions {
 /// Snapshots/sync can carry `book.json` from another device, so reject absolute paths, `..`,
 /// backslashes/control bytes, hidden components and non-image extensions before joining.
 pub(crate) fn safe_cover_path(raw: &str) -> bool {
-    if raw.is_empty() || raw.len() > 512 || raw.starts_with('.') || raw.contains('\\') || raw.contains('\0') {
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw.starts_with('.')
+        || raw.chars().any(|c| c.is_control() || matches!(c, '\\' | ':'))
+    {
         return false;
     }
     if raw.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.')) {
