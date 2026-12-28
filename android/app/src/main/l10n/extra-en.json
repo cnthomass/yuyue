@@ -542,6 +542,8 @@
   "密钥加密保存在本机。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。": "Keys are encrypted locally on this device. Supports Cloudflare R2, MinIO, Aliyun OSS, Tencent COS, AWS S3, and other SigV4 services.",
   "密钥加密保存在这台设备上。支持 Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS、AWS S3 等 V4 签名服务。": "Keys stay encrypted on this device. Supports Cloudflare R2, MinIO, Aliyun OSS, Tencent COS, AWS S3, and other SigV4 services.",
   "对应的 API 密钥也将从本机删除。": "Its key is deleted from this device too.",
+  "对方发来的录音文件名无效，已停止传输": "The incoming recording has an invalid file name. Transfer stopped.",
+  "对方发来的录音文件超出大小上限，已停止传输": "The incoming recording exceeds the size limit. Transfer stopped.",
   "对白": "Dialogue",
   "对话历史 %lld 轮": "%lld turns of chat history",
   "对齐后，朗读进度将与电子书页同步高亮": "Once aligned, read-aloud progress highlights in sync with the e-book page",

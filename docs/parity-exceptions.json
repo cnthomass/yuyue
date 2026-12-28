@@ -238,6 +238,12 @@
       "missing": ["ios", "android", "windows"],
       "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧场次角色换声; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
     },
+    "lan_token": {
+      "category": "equivalent_api",
+      "missing": ["ios", "android"],
+      "alternative": "lan_auth_proof",
+      "reason": "iOS/Android clients authenticate LAN recording transfers with HMAC proofs (lan_auth_proof / lan_auth_verify) instead of reading the shared lan_token; macOS and Windows servers still read it for legacy clients."
+    },
     "word_counts": {
       "category": "tracked_gap",
       "missing": ["ios", "android", "windows"],

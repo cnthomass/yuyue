@@ -52232,6 +52232,38 @@
         }
       }
     },
+    "对方发来的录音文件名无效，已停止传输" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The incoming recording has an invalid file name. Transfer stopped."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對方傳來的錄音檔案名稱無效，已停止傳輸"
+          }
+        }
+      }
+    },
+    "对方发来的录音文件超出大小上限，已停止传输" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The incoming recording exceeds the size limit. Transfer stopped."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對方傳來的錄音檔案超出大小上限，已停止傳輸"
+          }
+        }
+      }
+    },
     "对比回听" : {
       "localizations" : {
         "en" : {
