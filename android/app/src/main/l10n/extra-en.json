@@ -1501,7 +1501,7 @@
   "错字整理未能完成，请检查网络或书伴配置后重试": "Typo cleanup could not be completed. Check your network or Book Companion settings and try again.",
   "长按分享键可以导入、存到别处或删除。": "Long-press the share button to import, save elsewhere or delete.",
   "长按正文即可划线或写想法": "Long-press text to highlight or add a note",
-  "问题反馈：只有在你主动提交反馈时才会联网，正文和截图仅发给开发者，不会公开，也不收集邮箱。": "Feedback: only connects when you submit feedback. Your message and screenshots go privately to the developer, are never made public, and no email address is collected.",
+  "问题反馈：只有在你主动提交反馈时才会联网，不收集邮箱，正文和截图会公开到 GitHub。": "Feedback: only connects when you submit feedback. No email is collected, and your message and screenshots will be published on GitHub.",
   "闲聊段落": "banter",
   "防剧透锁": "Spoiler Lock",
   "阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），支持语气指令，新开通含免费体验包。": "Get an API key in Alibaba Cloud DashScope console for Qwen3-TTS (~¥0.1/1k chars) with tone instructions and a starter quota.",

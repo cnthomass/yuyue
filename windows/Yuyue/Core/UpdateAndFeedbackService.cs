@@ -1095,7 +1095,7 @@ public sealed class UpdateAndFeedbackService
             ("没有账号，也没有广告", "语阅没有注册登录、广告或跨应用追踪。你的书、进度、划线想法与生词全部保存在本机目录中。为了解功能使用情况，应用默认开启匿名使用统计，仅记录功能使用形态，不关联个人身份，绝不收集书名、笔记、划线或搜索词，可随时在「关于」页关闭。"),
             ("连接外部服务时直连服务商", "使用百度在线语音、微软 Edge 语音或主动触发在线多引擎翻译时，当前朗读句子或选中文本会直接发给对应服务；当你主动配置 WebDAV / S3 / Google Drive 云盘、书伴（DeepSeek / OpenAI / Claude / Ollama 等）、云端语音或 Notion / flomo / 新枝笔记导出时，客户端直接向你指定的服务地址发起请求，API 密钥仅在本机加密存储，从不经过语阅中转，也从不写入跨端同步包。"),
             ("检查更新与模型下载", "检查更新与按需下载开源字体、离线语音模型、声音包时，仅向 GitHub Releases、魔搭（ModelScope）或 Hugging Face 发起安全下载（字体预览按需访问 Google Fonts），不携带任何书库或设备标识。"),
-            ("问题反馈", "只有在你主动提交反馈时才会联网，正文和截图仅发给开发者，不会公开，也不收集邮箱。"),
+            ("问题反馈", "只有在你主动提交反馈时才会联网，不收集邮箱，正文和截图会公开到 GitHub。"),
         ];
 
         var groupStack = new StackPanel { Spacing = 0 };
@@ -1918,16 +1918,24 @@ public sealed class UpdateAndFeedbackService
             Child = new StackPanel { Spacing = 8, Children = { noticeHeaderRow, noticeActionRow } },
         };
 
-        // Privacy indicator row (green lock + private one-way notice)
-        var privacyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        privacyRow.Children.Add(YYIcons.Make("lock", 12, ThemeHelper.Brush(p.Ok)));
-        privacyRow.Children.Add(new TextBlock
+        // Public-tracking notice row (neutral info icon + confirmed-issue disclosure)
+        var privacyRow = new Grid { ColumnSpacing = 6 };
+        privacyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        privacyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var privacyIcon = YYIcons.Make("info-circle", 12, ThemeHelper.Brush(p.T3));
+        privacyIcon.VerticalAlignment = VerticalAlignment.Top;
+        privacyIcon.Margin = new Thickness(0, 2, 0, 0);
+        privacyRow.Children.Add(privacyIcon);
+        var privacyText = new TextBlock
         {
-            Text = L10n.T("仅发给开发者，不会公开 · 匿名提交不提供回复"),
+            Text = L10n.T("反馈和截图会公开到 GitHub · 匿名提交不提供回复"),
             FontSize = 11.5,
             Foreground = ThemeHelper.Brush(p.T3),
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        Grid.SetColumn(privacyText, 1);
+        privacyRow.Children.Add(privacyText);
 
         void ResetComposerToEmpty()
         {
@@ -2074,7 +2082,7 @@ public sealed class UpdateAndFeedbackService
                     },
                     new TextBlock
                     {
-                        Text = L10n.T("这条反馈仅开发者可见，不会公开。"),
+                        Text = L10n.T("这条反馈和截图会公开到 GitHub。"),
                         FontSize = 12.5,
                         Foreground = ThemeHelper.Brush(p.T2),
                         TextWrapping = TextWrapping.Wrap,

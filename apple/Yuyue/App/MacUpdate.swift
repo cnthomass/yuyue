@@ -1051,7 +1051,7 @@ private struct PrivacySheetContent: View {
             (String(localized: "查词翻译与本地语音"),
              String(localized: "离线词典查词在设备本地完成；主动触发在线多引擎翻译时，仅将选中文本发往你所选的翻译引擎；按需从 GitHub Releases、魔搭（ModelScope）或 Hugging Face 下载的对齐模型、声音包、开源字体与本地语音模型都在设备上离线运行（字体预览样字按需从 Google Fonts 加载，试听页每日名句按需拉取一言接口），书库与录音不出本机。")),
             (String(localized: "问题反馈与崩溃诊断"),
-             String(localized: "主动提交的反馈和截图仅发给开发者，不会公开，也不收集邮箱；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。")),
+             String(localized: "主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。")),
             (String(localized: "匿名检查更新与签名校验"),
              String(localized: "自动检查更新每天仅从 GitHub 读取一次版本号文件，不附带任何个人或设备信息（可在「关于」页关闭）；安装包经安全签名校验后才会替换。")),
         ]

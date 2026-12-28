@@ -145884,6 +145884,70 @@
           }
         }
       }
+    },
+    "反馈和截图会公开到 GitHub · 匿名提交不提供回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback and screenshots are published on GitHub · Anonymous, no replies"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回饋和截圖會公開到 GitHub · 匿名提交不提供回覆"
+          }
+        }
+      }
+    },
+    "这条反馈和截图会公开到 GitHub。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This feedback and any screenshots will be published on GitHub."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這條回饋和截圖會公開到 GitHub。"
+          }
+        }
+      }
+    },
+    "主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
+          }
+        }
+      }
+    },
+    "问题反馈与崩溃诊断：主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback & crash diagnostics: feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問題回饋與當機診斷：主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

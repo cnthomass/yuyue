@@ -735,7 +735,7 @@
   "只支持图片或截图，不支持上传普通文件。": "Only images and screenshots are supported—regular files cannot be uploaded.",
   "只改书架上显示的名字，书的文件不动。": "Changes only the shelf display name; the book file stays untouched.",
   "只改书架上显示的名字，书的文件不动。封面也可以直接拖一张图到上面。": "Changes only the shelf display name; the book file stays untouched. You can also drag an image onto the cover above.",
-  "只有在你主动提交反馈时才会联网，正文和截图仅发给开发者，不会公开，也不收集邮箱。": "Connects only when you choose to send feedback. Your message and screenshots go privately to the developer—never posted publicly, and no email is collected.",
+  "只有在你主动提交反馈时才会联网，不收集邮箱，正文和截图会公开到 GitHub。": "Only connects when you submit feedback. No email is collected, and your message and screenshots will be published on GitHub.",
   "可不填，留空直连官方": "Optional; leave blank for official endpoint",
   "可以用书内搜索找内容": "Use Search in Book to find text",
   "可以返回上一级目录或切换其他书库源。": "Go back to the parent folder or switch to another library source.",
