@@ -72,10 +72,12 @@ import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.CoreException
 import uniffi.yuyue_core.S3Addressing
 import uniffi.yuyue_core.SnapshotAbout
 import uniffi.yuyue_core.SnapshotCounts
 import uniffi.yuyue_core.SnapshotInfo
+import uniffi.yuyue_core.SnapshotOversizePolicy
 import uniffi.yuyue_core.SnapshotParts
 import uniffi.yuyue_core.SyncPart
 import java.io.File
@@ -738,7 +740,13 @@ fun SnapshotPage(library: Library) {
     var saving by remember { mutableStateOf<File?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<File?>(null) }
+    var oversizePolicy by remember { mutableStateOf(SnapshotOversizePolicy.ASK) }
 
+    LaunchedEffect(Unit) {
+        oversizePolicy = withContext(Dispatchers.IO) {
+            runCatching { library.core.snapshotOversizePolicy() }.getOrDefault(SnapshotOversizePolicy.ASK)
+        }
+    }
     LaunchedEffect(version) {
         launch(Dispatchers.IO) {
             val loaded = (snapshotsDir().listFiles() ?: emptyArray()).filter { it.extension == "yuyue" }
@@ -833,6 +841,35 @@ fun SnapshotPage(library: Library) {
                 }
             }
             problem?.let { p -> row { YYRow(p, Icons.error, titleColor = YY.c.danger) } }
+        }
+        Spacer(Modifier.height(10.dp))
+        YYGroup {
+            row {
+                Column(Modifier.fillMaxWidth().padding(vertical = YY.s(9)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
+                    Text(t("快照超出大小上限时"), style = YY.font(11.5f), color = YY.c.t1)
+                    YYSegments(
+                        listOf(
+                            SnapshotOversizePolicy.ASK to t("每次询问"),
+                            SnapshotOversizePolicy.SKIP to t("跳过超限文件"),
+                            SnapshotOversizePolicy.CANCEL to t("取消导入"),
+                        ),
+                        oversizePolicy,
+                        { next ->
+                            val prev = oversizePolicy
+                            oversizePolicy = next
+                            scope.launch {
+                                runCatching { withContext(Dispatchers.IO) { library.core.setSnapshotOversizePolicy(next) } }
+                                    .onFailure {
+                                        library.alert = Library.message(it)
+                                        oversizePolicy = prev
+                                    }
+                            }
+                        },
+                        small = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         YYGroup {
@@ -949,7 +986,60 @@ fun SnapshotImportSheet(library: Library, file: File, info: SnapshotInfo, dismis
     var replace by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var askOversize by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    fun runImport(skipOversized: Boolean) {
+        if (working) return
+        working = true
+        problem = null
+        askOversize = false
+        scope.launch {
+            try {
+                val needsAsk = withContext(Dispatchers.IO) {
+                    val backup = if (replace) File(snapshotsDir(), snapshotName(t("覆盖前"))) else null
+                    if (backup != null) library.core.makeSnapshot(backup.path, SnapshotParts(true, true, true, true, false))
+                    try {
+                        if (skipOversized) {
+                            library.core.restoreSnapshotSkipOversized(file.path, replace)
+                            false
+                        } else {
+                            try {
+                                library.core.restoreSnapshot(file.path, replace)
+                                false
+                            } catch (e: CoreException.TooLarge) {
+                                val current = runCatching { library.core.snapshotOversizePolicy() }
+                                    .getOrDefault(SnapshotOversizePolicy.ASK)
+                                if (current == SnapshotOversizePolicy.ASK) {
+                                    backup?.delete()
+                                    true
+                                } else {
+                                    throw e
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        // A rejected/failed restore never touched the library, so its safety copy goes too.
+                        backup?.delete()
+                        throw e
+                    }
+                }
+                if (needsAsk) {
+                    askOversize = true
+                } else {
+                    library.reload()
+                    library.notesChanged()
+                    library.note(Library.Toast.Icon.Check, t("快照导入完成"), "")
+                    dismiss()
+                }
+            } catch (e: Exception) {
+                problem = Library.message(e)
+            } finally {
+                working = false
+            }
+        }
+    }
+
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Text(t("导入快照"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
@@ -966,29 +1056,27 @@ fun SnapshotImportSheet(library: Library, file: File, info: SnapshotInfo, dismis
                 Text(tags.joinToString(" · "), style = YY.font(11f, FontWeight.Medium, tnum = true), color = YY.c.t1, modifier = Modifier.padding(top = 8.dp))
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Choice(t("合并"), t("保留本机现有数据，并合并快照中的新增与更新内容。"), !replace, Modifier.weight(1f)) { replace = false }
-                Choice(t("覆盖"), t("用快照内容覆盖本机数据，覆盖前将自动备份当前数据。"), replace, Modifier.weight(1f)) { replace = true }
+                Choice(t("合并"), t("保留本机现有数据，并合并快照中的新增与更新内容。"), !replace, Modifier.weight(1f)) { replace = false; askOversize = false }
+                Choice(t("覆盖"), t("用快照内容覆盖本机数据，覆盖前将自动备份当前数据。"), replace, Modifier.weight(1f)) { replace = true; askOversize = false }
             }
             Text(problem ?: change(info, replace), style = YY.font(10.5f), color = if (problem == null) YY.c.t2 else YY.c.danger, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+            if (askOversize) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp).background(YY.c.card, RoundedCornerShape(14.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(t("快照中有文件超出大小上限"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
+                    Text(t("是否跳过这些文件并继续恢复？"), style = YY.font(10.5f), color = YY.c.t2)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        YYButton(t("跳过并继续"), ButtonKind.Main, ButtonSize.Small, enabled = !working) { runImport(skipOversized = true) }
+                        YYButton(t("取消"), ButtonKind.Plain, ButtonSize.Small, enabled = !working) { askOversize = false }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             val empty = !replace && info.merged == info.now && !info.parts.settings && !info.parts.files
-            YYButton(if (working) "…" else t("导入"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !working && !empty) {
-                working = true
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.IO) {
-                            if (replace) library.core.makeSnapshot(File(snapshotsDir(), snapshotName(t("覆盖前"))).path, SnapshotParts(true, true, true, true, false))
-                            library.core.restoreSnapshot(file.path, replace)
-                        }
-                        library.reload()
-                        library.notesChanged()
-                        library.note(Library.Toast.Icon.Check, t("快照导入完成"), "")
-                        dismiss()
-                    } catch (e: Exception) {
-                        problem = Library.message(e)
-                    }
-                    working = false
-                }
+            YYButton(if (working) "…" else t("导入"), ButtonKind.Main, ButtonSize.Large, wide = true, enabled = !working && !empty && !askOversize) {
+                runImport(skipOversized = false)
             }
         }
     }

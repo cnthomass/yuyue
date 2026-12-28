@@ -31,6 +31,38 @@ const HEADER: &str = "snapshot.json";
 /// The header without the registers, for listing snapshots quickly.
 const ABOUT: &str = "about.json";
 
+/// Hard limits for files a snapshot may write back into the library.
+pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+pub const SNAPSHOT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const SNAPSHOT_MAX_HEADER_BYTES: u64 = 128 * 1024 * 1024;
+const SNAPSHOT_MAX_ENTRIES: usize = 100_000;
+
+fn snapshot_structure_too_large() -> CoreError {
+    CoreError::Invalid {
+        detail: crate::i18n::tr(
+            "快照索引或文件数量超出可恢复上限，请在生成快照时取消勾选部分类别后重试",
+            "This snapshot's index or file count exceeds the restore limit. Generate a new snapshot with fewer categories.",
+        ),
+    }
+}
+
+fn check_header_size(size: u64) -> Result<()> {
+    if size > SNAPSHOT_MAX_HEADER_BYTES { Err(snapshot_structure_too_large()) } else { Ok(()) }
+}
+const SNAPSHOT_OVERSIZE_POLICY_KEY: &str = "snapshot/oversize-policy";
+
+/// What to do when a snapshot carries files over the size limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotOversizePolicy {
+    /// Ask before restoring (the caller gets `TooLarge`, then may retry with skipping).
+    Ask,
+    /// Skip oversized files and restore the rest.
+    Skip,
+    /// Refuse the snapshot without changing the library.
+    Cancel,
+}
+
 /// What goes into a snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SnapshotParts {
@@ -415,10 +447,17 @@ impl YuyueCore {
 
     fn read_header(path: &str) -> Result<(Header, ZipArchive<File>)> {
         let mut zip = ZipArchive::new(File::open(path)?).map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("不是有效的语阅快照文件", "This isn't a Yuyue snapshot") })?;
+        if zip.len() > SNAPSHOT_MAX_ENTRIES {
+            return Err(snapshot_structure_too_large());
+        }
         let mut text = String::new();
-        zip.by_name(HEADER)
-            .map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("不是有效的语阅快照文件", "This isn't a Yuyue snapshot") })?
-            .read_to_string(&mut text)?;
+        let mut header_entry = zip
+            .by_name(HEADER)
+            .map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("不是有效的语阅快照文件", "This isn't a Yuyue snapshot") })?;
+        check_header_size(header_entry.size())?;
+        (&mut header_entry).take(SNAPSHOT_MAX_HEADER_BYTES + 1).read_to_string(&mut text)?;
+        check_header_size(text.len() as u64)?;
+        drop(header_entry);
         let header: Header = serde_json::from_str(&text).map_err(|_| CoreError::Invalid {
             detail: crate::i18n::tr(
                 "快照文件已损坏或格式无效，请重新导出后再试",
@@ -437,6 +476,26 @@ impl YuyueCore {
 
 #[uniffi::export]
 impl YuyueCore {
+    /// What to do when restoring a snapshot whose files exceed the size limit. Device-local.
+    pub fn snapshot_oversize_policy(&self) -> Result<SnapshotOversizePolicy> {
+        let value = lock(&self.store).local_get(SNAPSHOT_OVERSIZE_POLICY_KEY)?;
+        Ok(match value.and_then(|v| v.as_str().map(str::to_string)).as_deref() {
+            Some("skip") => SnapshotOversizePolicy::Skip,
+            Some("cancel") => SnapshotOversizePolicy::Cancel,
+            _ => SnapshotOversizePolicy::Ask,
+        })
+    }
+
+    pub fn set_snapshot_oversize_policy(&self, policy: SnapshotOversizePolicy) -> Result<()> {
+        let name = match policy {
+            SnapshotOversizePolicy::Ask => "ask",
+            SnapshotOversizePolicy::Skip => "skip",
+            SnapshotOversizePolicy::Cancel => "cancel",
+        };
+        lock(&self.store).local_set(SNAPSHOT_OVERSIZE_POLICY_KEY, &json!(name))?;
+        Ok(())
+    }
+
     /// How much of each kind the library holds, for choosing what goes into a snapshot.
     pub fn snapshot_counts(&self) -> Result<SnapshotCounts> {
         let mut books: HashSet<String> = HashSet::new();
@@ -583,9 +642,11 @@ impl YuyueCore {
         let target = PathBuf::from(&path);
         let partial = target.with_extension("yuyue-part");
         let result = (|| -> Result<()> {
+            let header_bytes = serde_json::to_vec(&header)?;
+            check_header_size(header_bytes.len() as u64)?;
             let mut zip = ZipWriter::new(File::create(&partial)?);
             zip.start_file(HEADER, SimpleFileOptions::default().compression_method(CompressionMethod::Deflated))?;
-            zip.write_all(&serde_json::to_vec(&header)?)?;
+            zip.write_all(&header_bytes)?;
             let about = SnapshotAbout {
                 device_name: header.device_name.clone(),
                 platform: header.platform.clone(),
@@ -684,7 +745,15 @@ impl YuyueCore {
         let not_one = || CoreError::Invalid { detail: crate::i18n::tr("不是有效的语阅快照文件", "This isn't a Yuyue snapshot") };
         let mut zip = ZipArchive::new(File::open(&path)?).map_err(|_| not_one())?;
         let mut text = String::new();
-        zip.by_name(ABOUT).map_err(|_| not_one())?.read_to_string(&mut text)?;
+        let mut about_entry = zip.by_name(ABOUT).map_err(|_| not_one())?;
+        if about_entry.size() > SNAPSHOT_MAX_HEADER_BYTES {
+            return Err(CoreError::TooLarge);
+        }
+        (&mut about_entry).take(SNAPSHOT_MAX_HEADER_BYTES + 1).read_to_string(&mut text)?;
+        if text.len() as u64 > SNAPSHOT_MAX_HEADER_BYTES {
+            return Err(CoreError::TooLarge);
+        }
+        drop(about_entry);
         let about: SnapshotAbout = serde_json::from_str(&text).map_err(|_| CoreError::Invalid {
             detail: crate::i18n::tr(
                 "快照文件已损坏或格式无效，请重新导出后再试",
@@ -716,21 +785,137 @@ impl YuyueCore {
 
     /// Brings a snapshot back: 合并 (`replace` false) or 覆盖. Books whose files it carries and
     /// this device lacks are put in place. Returns how many values changed.
+    ///
+    /// File entries above the per-file or total size limit follow the device's
+    /// `SnapshotOversizePolicy`: `Skip` silently skips them, `Ask`/`Cancel` return
+    /// `CoreError::TooLarge` without touching the library (the caller may prompt and retry with
+    /// [`Self::restore_snapshot_skip_oversized`]). Structure/index limits (`snapshot.json` size or
+    /// entry count) return `CoreError::Invalid` instead, since skipping files cannot fix them.
     pub fn restore_snapshot(&self, path: String, replace: bool) -> Result<u32> {
-        let (header, mut zip) = Self::read_header(&path)?;
-        if header.parts.files {
-            // Each book unpacked to one side first, then moved in whole.
-            let mut books: BTreeMap<String, Vec<(usize, PathBuf)>> = BTreeMap::new();
+        let skip = self.snapshot_oversize_policy()? == SnapshotOversizePolicy::Skip;
+        self.restore_snapshot_inner(path, replace, skip).map(|(changed, _)| changed)
+    }
+
+    /// Same as [`Self::restore_snapshot`], but skips files over the size limit after the user
+    /// confirmed the prompt. Returns how many values changed.
+    pub fn restore_snapshot_skip_oversized(&self, path: String, replace: bool) -> Result<u32> {
+        self.restore_snapshot_inner(path, replace, true).map(|(changed, _)| changed)
+    }
+
+
+}
+
+impl YuyueCore {
+    fn restore_snapshot_inner(&self, path: String, replace: bool, skip_oversized: bool) -> Result<(u32, u32)> {
+        let (mut header, mut zip) = Self::read_header(&path)?;
+        // Covers come from the same untrusted snapshot; manifests are sanitized on load too.
+        header.ops.retain(|op| {
+            if op.entity.starts_with("book/") && op.field == "cover" {
+                match &op.value {
+                    Value::Null => true,
+                    Value::String(s) => crate::book::safe_cover_path(s),
+                    _ => false,
+                }
+            } else {
+                true
+            }
+        });
+        let mut remaining = SNAPSHOT_MAX_TOTAL_BYTES;
+        let mut skipped = 0u32;
+        let mut skipped_books: HashSet<String> = HashSet::new();
+        let mut books: BTreeMap<String, Vec<(usize, PathBuf)>> = BTreeMap::new();
+        let mut pod_entries: Vec<(usize, &'static str, String)> = Vec::new();
+        let mut paper_entries: Vec<(usize, String)> = Vec::new();
+        {
+            let mut admit = |size: u64| -> Result<bool> {
+                if size > SNAPSHOT_MAX_FILE_BYTES || size > remaining {
+                    if skip_oversized {
+                        skipped += 1;
+                        Ok(false)
+                    } else {
+                        Err(CoreError::TooLarge)
+                    }
+                } else {
+                    remaining -= size;
+                    Ok(true)
+                }
+            };
             for i in 0..zip.len() {
                 let entry = zip.by_index(i)?;
                 if entry.is_dir() {
                     continue;
                 }
                 let Some(name) = entry.enclosed_name() else { continue };
-                if let Some((id, rel)) = book_entry(&name) {
-                    books.entry(id).or_default().push((i, rel));
+                let size = entry.size();
+                if header.parts.files
+                    && let Some((id, rel)) = book_entry(&name)
+                {
+                    if !self.books_dir.join(&id).join("book.json").is_file() {
+                        if admit(size)? {
+                            books.entry(id).or_default().push((i, rel));
+                        } else {
+                            skipped_books.insert(id);
+                        }
+                    }
+                    continue;
+                }
+                if let Some((kind, file)) = podcast_entry(&name) {
+                    let wanted = (kind == "issues" && header.parts.progress)
+                        || (kind == "clips" && header.parts.files && header.parts.notes);
+                    if wanted {
+                        let out = self.podcast_hub_dir().join(kind).join(&file);
+                        if (!replace && out.is_file()) || admit(size)? {
+                            pod_entries.push((i, kind, file));
+                        }
+                        continue;
+                    }
+                }
+                if header.parts.settings
+                    && let Some(file) = paper_entry(&name)
+                {
+                    let out = self.papers_path().join(&file);
+                    if size <= crate::paper::MAX_PAPER_IMAGE_BYTES as u64
+                        && ((!replace && out.is_file()) || admit(size)?)
+                    {
+                        paper_entries.push((i, file));
+                    }
                 }
             }
+        }
+        for id in skipped_books {
+            books.remove(&id);
+        }
+
+        fn cleanup(paths: &[PathBuf]) {
+            for p in paths {
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(p);
+                } else {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        fn copy_capped<R: Read>(reader: R, out: &Path, max: u64) -> Result<u64> {
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut file = File::create(out)?;
+            let mut limited = reader.take(max + 1);
+            let n = std::io::copy(&mut limited, &mut file)?;
+            if n > max {
+                drop(file);
+                let _ = std::fs::remove_file(out);
+                return Err(CoreError::TooLarge);
+            }
+            Ok(n)
+        }
+
+        let mut temps: Vec<PathBuf> = Vec::new();
+        let mut staged_books: Vec<(String, PathBuf)> = Vec::new();
+        let mut staged_pods: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut staged_papers: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let extracted: Result<()> = (|| {
+            let mut actual_remaining = SNAPSHOT_MAX_TOTAL_BYTES;
             for (id, files) in books {
                 let dir = self.books_dir.join(&id);
                 if dir.join("book.json").is_file() {
@@ -738,36 +923,17 @@ impl YuyueCore {
                 }
                 let incoming = self.books_dir.join(format!(".incoming-{id}"));
                 let _ = std::fs::remove_dir_all(&incoming);
+                temps.push(incoming.clone());
                 for (i, rel) in files {
                     let out = incoming.join(rel);
-                    if let Some(parent) = out.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    std::io::copy(&mut zip.by_index(i)?, &mut File::create(&out)?)?;
+                    let max = SNAPSHOT_MAX_FILE_BYTES.min(actual_remaining);
+                    let n = copy_capped(&mut zip.by_index(i)?, &out, max)?;
+                    actual_remaining -= n;
                 }
                 if !incoming.join("book.json").is_file() {
-                    let _ = std::fs::remove_dir_all(&incoming);
                     continue;
                 }
-                let _ = std::fs::remove_dir_all(&dir);
-                std::fs::rename(&incoming, &dir)?;
-            }
-        }
-        if header.parts.progress || (header.parts.files && header.parts.notes) {
-            let mut pod_entries: Vec<(usize, &'static str, String)> = Vec::new();
-            for i in 0..zip.len() {
-                let entry = zip.by_index(i)?;
-                if entry.is_dir() {
-                    continue;
-                }
-                let Some(name) = entry.enclosed_name() else { continue };
-                if let Some((kind, file)) = podcast_entry(&name) {
-                    if (kind == "issues" && header.parts.progress)
-                        || (kind == "clips" && header.parts.files && header.parts.notes)
-                    {
-                        pod_entries.push((i, kind, file));
-                    }
-                }
+                staged_books.push((id, incoming));
             }
             for (i, kind, file) in pod_entries {
                 let out_dir = self.podcast_hub_dir().join(kind);
@@ -777,21 +943,11 @@ impl YuyueCore {
                     continue;
                 }
                 let partial = out_dir.join(format!(".incoming-{file}"));
-                std::io::copy(&mut zip.by_index(i)?, &mut File::create(&partial)?)?;
-                std::fs::rename(&partial, &out)?;
-            }
-        }
-        if header.parts.settings {
-            let mut paper_entries: Vec<(usize, String)> = Vec::new();
-            for i in 0..zip.len() {
-                let entry = zip.by_index(i)?;
-                if entry.is_dir() || entry.size() > crate::paper::MAX_PAPER_IMAGE_BYTES as u64 {
-                    continue;
-                }
-                let Some(name) = entry.enclosed_name() else { continue };
-                if let Some(file) = paper_entry(&name) {
-                    paper_entries.push((i, file));
-                }
+                temps.push(partial.clone());
+                let max = SNAPSHOT_MAX_FILE_BYTES.min(actual_remaining);
+                let n = copy_capped(&mut zip.by_index(i)?, &partial, max)?;
+                actual_remaining -= n;
+                staged_pods.push((partial, out));
             }
             if !paper_entries.is_empty() {
                 let out_dir = self.papers_path();
@@ -802,10 +958,30 @@ impl YuyueCore {
                         continue;
                     }
                     let partial = out_dir.join(format!(".incoming-{file}"));
-                    std::io::copy(&mut zip.by_index(i)?, &mut File::create(&partial)?)?;
-                    std::fs::rename(&partial, &out)?;
+                    temps.push(partial.clone());
+                    let max = (crate::paper::MAX_PAPER_IMAGE_BYTES as u64).min(actual_remaining);
+                    let n = copy_capped(&mut zip.by_index(i)?, &partial, max)?;
+                    actual_remaining -= n;
+                    staged_papers.push((partial, out));
                 }
             }
+            Ok(())
+        })();
+        if let Err(e) = extracted {
+            cleanup(&temps);
+            return Err(e);
+        }
+        for (id, incoming) in staged_books {
+            if !incoming.join("book.json").is_file() {
+                let _ = std::fs::remove_dir_all(&incoming);
+                continue;
+            }
+            let dir = self.books_dir.join(&id);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::rename(&incoming, &dir)?;
+        }
+        for (partial, out) in staged_pods.into_iter().chain(staged_papers) {
+            std::fs::rename(&partial, &out)?;
         }
         let local = self.read_store()?.export(&Version::new())?.ops;
         let writes = plan(&local, &header.ops, &header.parts, replace);
@@ -858,7 +1034,7 @@ impl YuyueCore {
         self.forget_all_cast();
         self.companion.clear_caches();
         self.companion.revalidate_active_turns_after_sync(self);
-        Ok(changed)
+        Ok((changed, skipped))
     }
 }
 
@@ -1156,5 +1332,119 @@ mod tests {
         assert_eq!(fast.rules, expected_counts.rules);
         assert_eq!(fast.data_bytes, expected_data_bytes);
         assert!(fast.file_bytes > 0);
+    }
+
+    fn raw_snapshot(path: &Path, parts: SnapshotParts, extra: impl FnOnce(&mut ZipWriter<File>)) {
+        let header = Header {
+            format: FORMAT.into(),
+            version: 1,
+            device: "a".into(),
+            device_name: "a".into(),
+            platform: "macos".into(),
+            made_at: 0,
+            parts,
+            counts: SnapshotCounts::default(),
+            ops: Vec::new(),
+            local_font_sizes: BTreeMap::new(),
+        };
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(HEADER, deflated).unwrap();
+        zip.write_all(&serde_json::to_vec(&header).unwrap()).unwrap();
+        extra(&mut zip);
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn oversized_snapshot_files_are_refused_or_skipped_by_policy() {
+        let dir = temp("oversize");
+        let a = core(&dir, "a");
+        let path = dir.join("big.yuyue");
+        let id = "0123456789abcdef0123456789abcdef";
+        let parts = SnapshotParts { progress: false, notes: false, words: false, settings: false, files: true };
+        raw_snapshot(&path, parts, |zip| {
+            let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file(format!("books/{id}/book.json"), deflated).unwrap();
+            zip.write_all(b"{}").unwrap();
+            zip.start_file(format!("books/{id}/payload.bin"), deflated).unwrap();
+            let chunk = vec![0u8; 1 << 20];
+            for _ in 0..(SNAPSHOT_MAX_FILE_BYTES / (1 << 20) + 1) {
+                zip.write_all(&chunk).unwrap();
+            }
+        });
+        let path_str = path.to_string_lossy().into_owned();
+        // Default Ask: refuse before touching the library.
+        assert_eq!(a.snapshot_oversize_policy().unwrap(), SnapshotOversizePolicy::Ask);
+        assert!(matches!(a.restore_snapshot(path_str.clone(), false), Err(CoreError::TooLarge)));
+        assert!(!a.books_dir.join(id).exists());
+        assert!(!a.books_dir.read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".incoming")));
+        // Explicit skip after prompt: skips the whole book (its book.json would be incomplete).
+        assert_eq!(a.restore_snapshot_skip_oversized(path_str.clone(), false).unwrap(), 0);
+        assert!(!a.books_dir.join(id).exists());
+        // Policy Skip makes the plain call skip too; Cancel refuses like Ask.
+        a.set_snapshot_oversize_policy(SnapshotOversizePolicy::Skip).unwrap();
+        assert_eq!(a.restore_snapshot(path_str.clone(), false).unwrap(), 0);
+        a.set_snapshot_oversize_policy(SnapshotOversizePolicy::Cancel).unwrap();
+        assert!(matches!(a.restore_snapshot(path_str, false), Err(CoreError::TooLarge)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_snapshot_header_is_refused_before_parsing() {
+        let dir = temp("header-limit");
+        let a = core(&dir, "a");
+        let path = dir.join("header.yuyue");
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file(HEADER, stored).unwrap();
+        let chunk = vec![b' '; 1 << 20];
+        for _ in 0..((SNAPSHOT_MAX_HEADER_BYTES / (1 << 20)) + 1) {
+            zip.write_all(&chunk).unwrap();
+        }
+        zip.finish().unwrap();
+        let path_str = path.to_string_lossy().into_owned();
+        assert!(matches!(a.read_snapshot(path_str.clone()), Err(CoreError::Invalid { .. })));
+        assert!(matches!(a.restore_snapshot(path_str.clone(), false), Err(CoreError::Invalid { .. })));
+        assert!(matches!(a.restore_snapshot_skip_oversized(path_str, false), Err(CoreError::Invalid { .. })));
+        // Export side applies the exact same check before writing a partial snapshot file.
+        assert!(check_header_size(SNAPSHOT_MAX_HEADER_BYTES).is_ok());
+        assert!(matches!(check_header_size(SNAPSHOT_MAX_HEADER_BYTES + 1), Err(CoreError::Invalid { .. })));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_paths_outside_the_book_folder_are_dropped() {
+        assert!(!crate::book::safe_cover_path("../../escape.jpg"));
+        assert!(!crate::book::safe_cover_path("/etc/passwd.jpg"));
+        assert!(!crate::book::safe_cover_path("sub/../../x.png"));
+        assert!(!crate::book::safe_cover_path("cover.txt"));
+        assert!(crate::book::safe_cover_path("cover.jpg"));
+        assert!(crate::book::safe_cover_path("cover.bmp"));
+        assert!(crate::book::safe_cover_path("cover.avif"));
+        assert!(crate::book::safe_cover_path("cover-own-123.png"));
+        assert!(crate::book::safe_cover_path("OEBPS/Images/front.jpeg"));
+
+        let dir = temp("cover");
+        let a = core(&dir, "a");
+        let book = a.import_book(fixture("beiying.epub")).unwrap();
+        let dir_book = a.books_dir.join(&book.id);
+        let mut manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir_book.join("book.json")).unwrap()).unwrap();
+        manifest["cover"] = json!("../../../library.db");
+        std::fs::write(dir_book.join("book.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(crate::book::load(&dir_book).unwrap().cover.is_none());
+        manifest["cover"] = json!("cover.avif");
+        std::fs::write(dir_book.join("book.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(crate::book::load(&dir_book).unwrap().cover.as_deref(), Some("cover.avif"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn podcast_issue_ids_cannot_escape_the_issues_folder() {
+        let dir = temp("podcast-id");
+        let a = core(&dir, "a");
+        let evil = r#"{"sentences":[{"id":"s0","speaker":null,"text_orig":"秘密","text_trans":null,"coach_note":null,"t0":0.0,"t1":1.0,"skip_reason":null,"book_id":null,"book_title":null,"book_section":null,"book_sentence":null,"book_quote":null}],"highlight_ids":[]}"#;
+        std::fs::write(dir.join("a").join("evil.json"), evil).unwrap();
+        assert!(a.podcast_transcript("../../evil".into()).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -30,6 +30,10 @@ struct PhoneSnapshot: View {
             PhoneSettingsHeading(String(localized: "生成快照"))
             makeCard.padding(.bottom, YYUI.s(12))
             YYGroup {
+                YYRow(title: String(localized: "快照超出大小上限时")) { policyMenu }
+            }
+            .padding(.bottom, YYUI.s(12))
+            YYGroup {
                 Button { exporting = true } label: {
                     HStack(spacing: YYUI.s(10)) {
                         VStack(alignment: .leading, spacing: YYUI.s(1)) {
@@ -120,6 +124,34 @@ struct PhoneSnapshot: View {
         YYRow(title: title, value: value) {
             YYSwitch(isOn: Binding { snapshots.parts[keyPath: key] } set: { snapshots.parts[keyPath: key] = $0 }, label: title)
         }
+    }
+
+    private var policyMenu: some View {
+        Menu {
+            ForEach(Array(Snapshots.policyOptions.enumerated()), id: \.offset) { _, option in
+                Button {
+                    snapshots.setPolicy(option)
+                } label: {
+                    if snapshots.policy == option {
+                        Label(Snapshots.policyTitle(option), systemImage: "checkmark")
+                    } else {
+                        Text(Snapshots.policyTitle(option))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: YYUI.s(3)) {
+                Text(Snapshots.policyTitle(snapshots.policy))
+                    .font(YYUI.font(11.5, .medium))
+                    .foregroundStyle(YYColor.t2)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(YYUI.font(8, .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
+            .padding(.leading, YYUI.s(4))
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(Text(String(localized: "快照超出大小上限时")))
     }
 
     /// When, from where, how big, and a button to send it on.

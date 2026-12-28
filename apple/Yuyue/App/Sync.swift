@@ -1134,7 +1134,19 @@ final class Sync {
     @concurrent nonisolated private static func exchangeAudiobooks(folder: any SyncFolder, files: [String: String], dir: URL) async -> Bool {
         let fm = FileManager.default
         func info(_ data: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
-        func parts(_ info: [String: Any]) -> [String] { (info["files"] as? [String] ?? []) + ["cover.jpg", "timings.json"] }
+        func parts(_ info: [String: Any]) -> [String]? {
+            let names = (info["files"] as? [String] ?? []) + ["cover.jpg", "timings.json"]
+            guard names.allSatisfy({ safeLeafName(raw: $0) }) else { return nil }
+            return names
+        }
+        func inside(_ folder: URL, _ name: String) -> URL? {
+            guard safeLeafName(raw: name) else { return nil }
+            let url = folder.appending(path: name)
+            let root = folder.standardizedFileURL.path(percentEncoded: false)
+            let path = url.standardizedFileURL.path(percentEncoded: false)
+            guard path.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+            return url
+        }
         func stamp(_ url: URL) -> String? {
             guard let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
             return "\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)-\(v.fileSize ?? 0)"
@@ -1149,12 +1161,13 @@ final class Sync {
         let ids = (try? fm.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? []
         // Up: the 听读书 made here, laid against a book.
         for id in ids {
+            guard safeLeafName(raw: id) else { continue }
             let here = dir.appending(path: id, directoryHint: .isDirectory)
             guard let data = try? Data(contentsOf: here.appending(path: "info.json")), let i = info(data),
-                  i["book"] is String, i["made"] != nil else { continue }
+                  i["book"] is String, i["made"] != nil, let names = parts(i) else { continue }
             var whole = true
-            for part in parts(i) + ["info.json"] {
-                let url = here.appending(path: part)
+            for part in names + ["info.json"] {
+                guard let url = inside(here, part) else { whole = false; break }
                 guard !Task.isCancelled, let now = stamp(url) else { continue }
                 let name = "\(id).audio.\(part)"
                 // info.json last, and only once the rest is up.
@@ -1173,13 +1186,13 @@ final class Sync {
         for (name, tag) in files where name.hasSuffix(".audio.info.json") && seen[name] != tag {
             guard !Task.isCancelled, let data = try? await folder.read(name), let i = info(data) else { continue }
             let id = String(name.dropLast(".audio.info.json".count))
-            guard !id.isEmpty, !id.contains("/") else { continue }
+            guard safeLeafName(raw: id), let names = parts(i) else { continue }
             let here = dir.appending(path: id, directoryHint: .isDirectory)
             try? fm.createDirectory(at: here, withIntermediateDirectories: true)
             var whole = true
-            for part in parts(i) {
+            for part in names {
                 let remote = "\(id).audio.\(part)"
-                let url = here.appending(path: part)
+                guard let url = inside(here, part) else { whole = false; break }
                 guard let remoteTag = files[remote] else { continue }
                 let present = fm.fileExists(atPath: url.path(percentEncoded: false))
                 // The recording doesn't change; the timings do (微调).
@@ -1187,8 +1200,8 @@ final class Sync {
                     if sent[remote] == nil { sent[remote] = stamp(url) }
                     continue
                 }
+                guard let partial = inside(here, part + ".download") else { whole = false; break }
                 do {
-                    let partial = here.appending(path: part + ".download")
                     try await folder.download(remote, to: partial)
                     if present, (try? Data(contentsOf: partial)) == (try? Data(contentsOf: url)) {
                         try? fm.removeItem(at: partial)
@@ -1201,7 +1214,7 @@ final class Sync {
                 } catch { whole = false }
             }
             guard whole else { continue }
-            let url = here.appending(path: "info.json")
+            guard let url = inside(here, "info.json") else { continue }
             if (try? Data(contentsOf: url)) != data {
                 try? data.write(to: url, options: .atomic)
                 got = true

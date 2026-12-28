@@ -67236,6 +67236,22 @@
         }
       }
     },
+    "快照中有文件超出大小上限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The snapshot contains files over the size limit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快照中有檔案超出大小上限"
+          }
+        }
+      }
+    },
     "快照中的内容均已存在于本机，无需重复导入" : {
       "localizations" : {
         "en" : {
@@ -67330,6 +67346,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快照匯入完成"
+          }
+        }
+      }
+    },
+    "快照超出大小上限时" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When snapshot files exceed the size limit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快照超出大小上限時"
           }
         }
       }
@@ -81156,6 +81188,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "是"
+          }
+        }
+      }
+    },
+    "是否跳过这些文件并继续恢复？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip these files and continue restoring?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是否跳過這些檔案並繼續恢復？"
           }
         }
       }
@@ -96639,6 +96687,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每條劃線一則筆記，帶標籤 語閱 和書名；再發一次只發新的。"
+          }
+        }
+      }
+    },
+    "每次询问" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask every time"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每次詢問"
           }
         }
       }
@@ -129631,6 +129695,22 @@
         }
       }
     },
+    "跳过并继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip and Continue"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳過並繼續"
+          }
+        }
+      }
+    },
     "跳过检查，直接添加" : {
       "localizations" : {
         "en" : {
@@ -129675,6 +129755,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳過片頭"
+          }
+        }
+      }
+    },
+    "跳过超限文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip Oversized Files"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳過超限檔案"
           }
         }
       }

@@ -10,6 +10,7 @@ struct SnapshotImportSheet: View {
     @State private var replace = false
     @State private var working = false
     @State private var problem: String?
+    @State private var askSkip = false
     @Environment(\.dismiss) private var dismiss
     private let tint = YYTint.standard
 
@@ -49,6 +50,14 @@ struct SnapshotImportSheet: View {
         .presentationDragIndicator(.visible)
         #endif
         .background(YYColor.bg)
+        .alert(String(localized: "快照中有文件超出大小上限"), isPresented: $askSkip) {
+            Button(String(localized: "跳过并继续")) {
+                Task { await bringBack(skipOversized: true) }
+            }
+            Button(String(localized: "取消"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "是否跳过这些文件并继续恢复？"))
+        }
     }
 
     /// The file, where it's from, and what it holds.
@@ -109,14 +118,18 @@ struct SnapshotImportSheet: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func bringBack() async {
+    private func bringBack(skipOversized: Bool = false) async {
         working = true
         problem = nil
         do {
-            try await snapshots.restore(url, replace: replace)
+            try await snapshots.restore(url, replace: replace, skipOversized: skipOversized)
             dismiss()
         } catch {
-            problem = Library.message(for: error)
+            if let coreError = error as? CoreError, case .TooLarge = coreError, snapshots.policy == .ask, !skipOversized {
+                askSkip = true
+            } else {
+                problem = Library.message(for: error)
+            }
         }
         working = false
     }

@@ -257,6 +257,16 @@ public static class SnapshotAndConflictDialogs
         await dlg.ShowSafeAsync(library.Prefs.Tint);
         if (!confirmedImport) return false;
 
+        string? safetyPath = null;
+        void CleanupUnusedSafety()
+        {
+            if (!string.IsNullOrEmpty(safetyPath) && File.Exists(safetyPath))
+            {
+                try { File.Delete(safetyPath); } catch { }
+            }
+            safetyPath = null;
+        }
+
         try
         {
             if (replaceMode)
@@ -264,15 +274,53 @@ public static class SnapshotAndConflictDialogs
                 // Mandatory safety snapshot before overwrite (1:1 Snapshots.swift)
                 string safetyDir = Path.Combine(library.DataDir, "snapshots");
                 Directory.CreateDirectory(safetyDir);
-                string safetyPath = Path.Combine(safetyDir, $"语阅快照-覆盖前-{DateTime.Now:yyyyMMdd-HHmmss}.yuyue");
+                safetyPath = Path.Combine(safetyDir, $"语阅快照-覆盖前-{DateTime.Now:yyyyMMdd-HHmmss}.yuyue");
                 await Task.Run(() => library.Core.MakeSnapshot(safetyPath, new SnapshotParts(true, true, true, true, false)));
             }
             await Task.Run(() => library.Core.RestoreSnapshot(snapPath, replaceMode));
             App.CurrentApp.ReloadAllAfterRestore();
             return true;
         }
+        catch (CoreException.TooLarge ex)
+        {
+            SnapshotOversizePolicy policy = SnapshotOversizePolicy.Ask;
+            try { policy = library.Core.SnapshotOversizePolicy(); } catch { }
+            if (policy == SnapshotOversizePolicy.Ask)
+            {
+                bool skip = await YYChrome.ShowConfirmAsync(
+                    xamlRoot,
+                    dark,
+                    "快照中有文件超出大小上限",
+                    "是否跳过这些文件并继续恢复？",
+                    confirmText: "跳过并继续",
+                    cancelText: "取消",
+                    tint: library.Prefs.Tint);
+                if (!skip)
+                {
+                    CleanupUnusedSafety();
+                    return false;
+                }
+                try
+                {
+                    // Reuse the safety snapshot made above (the failed attempt never touched the library).
+                    await Task.Run(() => library.Core.RestoreSnapshotSkipOversized(snapPath, replaceMode));
+                    App.CurrentApp.ReloadAllAfterRestore();
+                    return true;
+                }
+                catch (Exception retryEx)
+                {
+                    CleanupUnusedSafety();
+                    await YYChrome.ShowNoticeAsync(xamlRoot, dark, "恢复快照失败", UserErrorFormatter.Format(retryEx, "恢复快照失败，请重试"), "确定", tint: library.Prefs.Tint);
+                    return false;
+                }
+            }
+            CleanupUnusedSafety();
+            await YYChrome.ShowNoticeAsync(xamlRoot, dark, "恢复快照失败", UserErrorFormatter.Format(ex, "恢复快照失败，请重试"), "确定", tint: library.Prefs.Tint);
+            return false;
+        }
         catch (Exception ex)
         {
+            CleanupUnusedSafety();
             await YYChrome.ShowNoticeAsync(xamlRoot, dark, "恢复快照失败", UserErrorFormatter.Format(ex, "恢复快照失败，请重试"), "确定", tint: library.Prefs.Tint);
             return false;
         }
