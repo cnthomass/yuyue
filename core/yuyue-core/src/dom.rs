@@ -229,15 +229,106 @@ pub fn parse_markup(src: &str) -> Element {
     }
 }
 
+/// Deepest element chain kept from untrusted markup. Books rarely exceed ~50 levels; capping at
+/// parse time keeps every later recursive pass (normalize, serialize, stats) well inside the stack.
+pub const MAX_DOM_DEPTH: usize = 256;
+
 pub fn parse_xhtml(src: &str) -> Result<Element, String> {
     let fixed = fix_entities(src);
+    // roxmltree itself descends recursively while parsing, so cap nesting before handing it the
+    // document; deeper markup falls back to the HTML5 parser below (whose DOM is capped too).
+    if xml_exceeds_depth(&fixed, MAX_DOM_DEPTH) {
+        return Err("markup nesting is too deep".into());
+    }
     let opts = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: u32::MAX, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(&fixed, opts).map_err(|e| e.to_string())?;
     let root = doc.root_element();
-    match convert_xml(root, Ns::Html) {
+    match convert_xml(root, Ns::Html, 0) {
         Some(Node::Element(e)) => Ok(e),
         _ => Err("no root element".into()),
     }
+}
+
+/// Counts ordinary element nesting without recursing. Comments, CDATA, processing instructions,
+/// doctypes (including their internal subset) and quoted attribute values are skipped.
+fn xml_exceeds_depth(src: &str, limit: usize) -> bool {
+    let b = src.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if src[i..].starts_with("<!--") {
+            i = src[i + 4..].find("-->").map_or(b.len(), |p| i + 4 + p + 3);
+            continue;
+        }
+        if src[i..].starts_with("<![CDATA[") {
+            i = src[i + 9..].find("]]>").map_or(b.len(), |p| i + 9 + p + 3);
+            continue;
+        }
+        if src[i..].starts_with("<?") {
+            i = src[i + 2..].find("?>").map_or(b.len(), |p| i + 2 + p + 2);
+            continue;
+        }
+        if src[i..].starts_with("<!") {
+            let mut j = i + 2;
+            let mut quote = 0u8;
+            let mut brackets = 0usize;
+            while j < b.len() {
+                let c = b[j];
+                if quote != 0 {
+                    if c == quote {
+                        quote = 0;
+                    }
+                } else if c == b'"' || c == b'\'' {
+                    quote = c;
+                } else if c == b'[' {
+                    brackets += 1;
+                } else if c == b']' {
+                    brackets = brackets.saturating_sub(1);
+                } else if c == b'>' && brackets == 0 {
+                    break;
+                }
+                j += 1;
+            }
+            i = (j + 1).min(b.len());
+            continue;
+        }
+        let closing = b.get(i + 1) == Some(&b'/');
+        let mut j = i + 1;
+        let mut quote = 0u8;
+        while j < b.len() {
+            let c = b[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= b.len() {
+            break;
+        }
+        if closing {
+            depth = depth.saturating_sub(1);
+        } else {
+            let self_closing = src[i..j].trim_end().ends_with('/');
+            if !self_closing {
+                depth += 1;
+                if depth > limit {
+                    return true;
+                }
+            }
+        }
+        i = j + 1;
+    }
+    false
 }
 
 /// Parses any XML document (OPF, NCX, container.xml) into the same tree, names as written.
@@ -497,7 +588,7 @@ fn strip_html_element_prefixes(el: &mut Element) {
     }
 }
 
-fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
+fn convert_xml(node: roxmltree::Node, parent_ns: Ns, depth: usize) -> Option<Node> {
     if node.is_text() {
         return Some(Node::Text(node.text().unwrap_or_default().to_string()));
     }
@@ -536,7 +627,11 @@ fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
         })
         .collect();
     let child_ns = if ns == Ns::Svg && name == "foreignObject" { Ns::Html } else { ns };
-    let children = node.children().filter_map(|c| convert_xml(c, child_ns)).collect();
+    let children = if depth >= MAX_DOM_DEPTH {
+        Vec::new()
+    } else {
+        node.children().filter_map(|c| convert_xml(c, child_ns, depth + 1)).collect()
+    };
     Some(Node::Element(Element { name, ns, attrs, children }))
 }
 
@@ -588,14 +683,14 @@ pub fn parse_html(src: &str) -> Element {
         .children
         .borrow()
         .iter()
-        .find_map(|h| match convert_rcdom(h) {
+        .find_map(|h| match convert_rcdom(h, 0) {
             Some(Node::Element(e)) if e.name == "html" => Some(e),
             _ => None,
         });
     html.unwrap_or_else(|| Element::new("html").with_attr("lang", ""))
 }
 
-fn convert_rcdom(handle: &Handle) -> Option<Node> {
+fn convert_rcdom(handle: &Handle, depth: usize) -> Option<Node> {
     match &handle.data {
         NodeData::Text { contents } => Some(Node::Text(contents.borrow().to_string())),
         NodeData::Element { name, attrs, .. } => {
@@ -617,7 +712,11 @@ fn convert_rcdom(handle: &Handle) -> Option<Node> {
                     (key, a.value.to_string())
                 })
                 .collect();
-            let children = handle.children.borrow().iter().filter_map(convert_rcdom).collect();
+            let children = if depth >= MAX_DOM_DEPTH {
+                Vec::new()
+            } else {
+                handle.children.borrow().iter().filter_map(|c| convert_rcdom(c, depth + 1)).collect()
+            };
             Some(Node::Element(Element { name: name.local.to_string(), ns, attrs, children }))
         }
         _ => None,
@@ -810,6 +909,28 @@ mod tests {
         let body = root.first_child("body").unwrap();
         assert_eq!(body.child_elements().filter(|e| e.is("p")).count(), 2);
         assert_eq!(to_html(&body.children), "<p>one</p><p>two &amp; three<br></p>");
+    }
+
+    #[test]
+    fn overdeep_markup_is_truncated_without_overflowing() {
+        let depth_of = |root: &Element| -> usize {
+            let mut depth = 0usize;
+            let mut cur = root;
+            while let Some(child) = cur.child_elements().next() {
+                depth += 1;
+                cur = child;
+            }
+            depth
+        };
+        let xml = format!("<html><body>{}x{}</body></html>", "<div>".repeat(2000), "</div>".repeat(2000));
+        assert!(parse_xhtml(&xml).is_err());
+        let root = parse_markup(&xml);
+        assert!(depth_of(&root) <= MAX_DOM_DEPTH + 1);
+        let html = format!("<html><body>{}x{}</body></html>", "<div>".repeat(2000), "</div>".repeat(2000));
+        let root = parse_html(&html);
+        assert!(depth_of(&root) <= MAX_DOM_DEPTH + 1);
+        let shallow = format!("<html><body>{}ok{}</body></html>", "<div>".repeat(100), "</div>".repeat(100));
+        assert!(parse_xhtml(&shallow).unwrap().text_content().contains("ok"));
     }
 
     #[test]

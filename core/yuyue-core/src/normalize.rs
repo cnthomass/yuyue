@@ -333,6 +333,15 @@ const DROP: &[&str] = &[
     "audio", "video", "canvas", "dialog", "portal",
 ];
 
+/// Tags rejected by local name in every namespace. HTML gets the same list (plus its own
+/// namespace-only rules) and SVG/MathML must not smuggle an executable or styling element past
+/// the HTML check by declaring another `xmlns`; `convert_xml` keeps those namespaces today.
+const DROP_ANY_NS: &[&str] = &[
+    "script", "noscript", "iframe", "frame", "frameset", "object", "embed", "applet", "template",
+    "link", "meta", "base", "style", "head", "input", "button", "select", "textarea",
+    "audio", "video", "canvas", "dialog", "portal", "foreignobject", "animate", "set", "handler",
+]; // `title` is dropped for HTML below only; SVG `<title>` is a figure caption.
+
 const UNWRAP: &[&str] = &["form", "font", "body", "html", "basefont"];
 
 /// Inline style properties we keep from the book; everything else (sizes, colours,
@@ -360,6 +369,10 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options, in_sup: bool, in_fo
             Node::Text(t) => el.children.push(Node::Text(t)),
             Node::Element(mut e) => {
                 let is_html = e.ns == crate::dom::Ns::Html;
+                let local_lower = e.name.to_ascii_lowercase();
+                if DROP_ANY_NS.contains(&local_lower.as_str()) {
+                    continue;
+                }
                 if is_html && DROP.contains(&e.name.as_str()) {
                     continue;
                 }
@@ -455,6 +468,19 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options, in_sup: bool, in_
     }
     drop(keep_lang_cached);
     e.attrs = new_attrs;
+
+    // Non-HTML elements (e.g. MathML `<mrow href="javascript:…">`) aren't run through `rewrite_link`.
+    // Keep only pure `#fragment` references (SVG `<use xlink:href="#id">`); SVG `<a>` and `<image>`
+    // get their links rewritten by `rewrite_link` / `rewrite_resource` below.
+    if e.ns != crate::dom::Ns::Html && !(e.ns == crate::dom::Ns::Svg && (e.name == "a" || e.name == "image")) {
+        e.attrs.retain(|(k, v)| {
+            let lk = k.to_ascii_lowercase();
+            if lk == "href" || lk == "xlink:href" {
+                return v.trim().starts_with('#');
+            }
+            lk != "src"
+        });
+    }
 
     // Resources.
     let is_img = e.is("img") || e.is("source");
@@ -1318,6 +1344,34 @@ mod tests {
     }
 
     #[test]
+    fn dangerous_elements_in_other_namespaces_are_dropped() {
+        let n = run(
+            r##"<p>正文。</p><svg xmlns="http://www.w3.org/2000/svg"><style xmlns="http://www.w3.org/1998/Math/MathML">p{color:red}</style><script>alert(1)</script></svg><math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><a href="javascript:alert(1)">x</a></mrow></math>"##,
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        assert!(!html.contains("<style"), "{html}");
+        assert!(!html.contains("<script"), "{html}");
+        assert!(html.contains("<math"), "MathML structure is kept, only dangerous tags/attrs go: {html}");
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(!html.contains("href="), "{html}");
+        assert!(html.contains("正文"), "{html}");
+    }
+
+    #[test]
+    fn mathml_formulas_and_svg_titles_survive_sanitizing() {
+        let n = run(
+            r#"<p>公式：<math xmlns="http://www.w3.org/1998/Math/MathML" href="javascript:alert(1)"><mrow><mi>x</mi><mo>=</mo><mn>1</mn></mrow></math>。</p><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>图一</title><circle cx="5" cy="5" r="4"/></svg></figure><title>head title</title>"#,
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        assert!(html.contains("<math") && html.contains("<mi>x</mi>") && html.contains("<mn>1</mn>"), "{html}");
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(html.contains("<svg viewBox=\"0 0 10 10\"><title>图一</title><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>"), "{html}");
+        assert!(!html.contains("head title"), "{html}");
+    }
+
+    #[test]
     fn links_and_images() {
         let n = run(
             r#"<p><a href="ch2.xhtml#part2">跳过去</a>，或者看<a href="https://example.com/">外部</a>。<img src="../images/dot.png" alt="点"/></p>"#,
@@ -1485,3 +1539,4 @@ mod tests {
         );
     }
 }
+
