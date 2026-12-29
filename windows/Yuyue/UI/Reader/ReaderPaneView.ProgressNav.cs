@@ -1496,10 +1496,12 @@ public sealed partial class ReaderPaneView
         {
             if (child is not Button btn || btn.Tag is not TocRowState state) continue;
             bool isCur = state.TocIndex >= 0 ? state.TocIndex == ch.Value.TocIndex : state.Section == ch.Value.Section;
-            if (state.IsCurrent != isCur)
+            bool isPast = !isCur && IsTocSectionPast(state.EndSection);
+            if (state.IsCurrent != isCur || state.IsPast != isPast)
             {
                 state.IsCurrent = isCur;
-                ApplyTocButtonStyle(btn, isCur, p, tc);
+                state.IsPast = isPast;
+                ApplyTocButtonStyle(btn, isCur, isPast, p, tc);
             }
             if (isCur && activeBtn is null) activeBtn = btn;
         }
