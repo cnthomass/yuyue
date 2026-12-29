@@ -1,4 +1,3 @@
-using System;
 using System.Text.Json;
 using Xunit;
 using Yuyue.Reader;
@@ -50,6 +49,30 @@ public sealed class AutoPageTests
         Assert.Equal(7u, AutoPage.ChapterEndSection(toc, 8, 6));
         Assert.Equal(7u, AutoPage.ChapterEndSection([], 8, 1));
         Assert.Equal(0u, AutoPage.ChapterEndSection([], 0, 0));
+    }
+
+    [Fact]
+    public void CentreTapPausesOverWordsButPreservesInteractiveTargets()
+    {
+        var session = new AutoPage();
+        var tap = new ReaderMessage { Type = "tap", X = 300, Y = 350, Width = 1000, Height = 500, Word = new ReaderWord() };
+        Assert.False(session.ShouldPauseForTap(tap));
+        session.Begin(new AutoPageOptions(), 0);
+        Assert.True(session.ShouldPauseForTap(tap));
+        tap.X = 299;
+        Assert.False(session.ShouldPauseForTap(tap));
+        tap.X = 500;
+        tap.Link = new ReaderLink();
+        Assert.False(session.ShouldPauseForTap(tap));
+        tap.Link = null;
+        tap.Image = new ReaderImage();
+        Assert.False(session.ShouldPauseForTap(tap));
+        tap.Image = null;
+        tap.Mark = "mark-id";
+        Assert.False(session.ShouldPauseForTap(tap));
+        tap.Mark = null;
+        session.Pause(1);
+        Assert.False(session.ShouldPauseForTap(tap));
     }
 
     [Fact]

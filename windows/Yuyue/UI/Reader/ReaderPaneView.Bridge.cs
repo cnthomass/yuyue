@@ -1088,6 +1088,11 @@ public sealed partial class ReaderPaneView
 
                 case "tap":
                 {
+                    if (_autoPage.ShouldPauseForTap(msg))
+                    {
+                        ShowMoreCard(showingAutoPage: true);
+                        break;
+                    }
                     ReaderRect? tapRect = msg.Rect ?? (msg.X is double rx && msg.Y is double ry
                         ? new ReaderRect { X = rx - 20, Y = ry - 10, Width = 40, Height = 20 }
                         : null);

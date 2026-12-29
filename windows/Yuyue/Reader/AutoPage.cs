@@ -79,6 +79,12 @@ internal sealed class AutoPage
 
     public bool IsCurrent(long generation) => Mode == AutoPageMode.Running && Generation == generation;
 
+    // A word in the centre is still a pause target. Links, marks and pictures keep their own actions.
+    public bool ShouldPauseForTap(ReaderMessage tap) =>
+        Mode == AutoPageMode.Running && tap.Link is null && tap.Mark is null && tap.Image is null
+        && tap.X is double x && tap.Y is double y && tap.Width is double width && tap.Height is double height
+        && width > 0 && height > 0 && x >= width * 0.3 && x <= width * 0.7 && y >= height * 0.3 && y <= height * 0.7;
+
     public void Reset()
     {
         if (Mode == AutoPageMode.Running) Generation++;
