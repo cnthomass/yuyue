@@ -180,6 +180,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void SetOwnerWindow(MainWindow owner)
     {
+        PauseAutoPage();
         _ownerWindow = owner;
         _companionWindow?.AttachOwnerWindow(owner);
         SetHostWindowHidden(owner.IsHostOccluded);
@@ -189,6 +190,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         if (_disposed || _hostWindowHidden == hidden) return;
         _hostWindowHidden = hidden;
+        if (hidden) PauseAutoPage();
         _pager?.SetHostWindowHidden(hidden);
         SyncDictEntryWebViewVisibility();
     }
@@ -216,6 +218,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void OnTabDeactivated()
     {
+        PauseAutoPage();
         _isTabActive = false;
         _pager?.SetTabVisible(false);
         SyncDictEntryWebViewVisibility();
@@ -429,6 +432,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _pager.MessageReceived += OnReaderMessage;
         _pager.CurrentNavigationFailed += msg =>
         {
+            PauseAutoPage();
             _bookOpening.Stop();
             ShowReaderAlert(msg ?? "无法读取此书，文件可能已损坏", seconds: 6);
         };
@@ -1593,6 +1597,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void JumpTo(uint section, int sentence, bool recordHistory = true)
     {
+        ResetAutoPage();
         _pendingCoverageReturn = null;
         if (recordHistory)
         {
@@ -1604,7 +1609,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (section == _currentSection && _pager.IsInitialized)
         {
             _currentSentence = clampedSent;
-            if (_settings.Mode == LayoutMode.Paginated && _layout is not null)
+            if (EffectiveLayoutMode == LayoutMode.Paginated && _layout is not null)
                 _currentPage = Math.Clamp(_layout.PageOf(clampedSent), 0, Math.Max(0, _layout.PageCount - 1));
             _livePageTracker.Reset();
             UpdateHeaderAndStatus();
@@ -2681,8 +2686,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
             var modeSeg = YYChrome.MakeSegmentedBar(
                 [("page", "左右翻页"), ("scroll", "上下滚动")],
-                _settings.Mode == LayoutMode.Scrolled ? "scroll" : "page",
-                v => { _settings = _settings with { Mode = v == "scroll" ? LayoutMode.Scrolled : LayoutMode.Paginated }; PushSettingsToReader(save: true); UpdateHeaderAndStatus(); RebuildTypographyKeepingScroll(); },
+                EffectiveLayoutMode == LayoutMode.Scrolled ? "scroll" : "page",
+                v => { SetManualLayout(v == "scroll" ? LayoutMode.Scrolled : LayoutMode.Paginated); RebuildTypographyKeepingScroll(); },
                 dark, fontSize: 11.5, height: 28);
             if (IsVertical)
             {
@@ -2985,10 +2990,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void StatusModeToggle_Click(object sender, RoutedEventArgs e)
     {
         if (IsVertical) return;
-        _settings = _settings with
-        {
-            Mode = _settings.Mode == LayoutMode.Scrolled ? LayoutMode.Paginated : LayoutMode.Scrolled,
-        };
+        SetManualLayout(EffectiveLayoutMode == LayoutMode.Scrolled ? LayoutMode.Paginated : LayoutMode.Scrolled);
+    }
+
+    private void SetManualLayout(LayoutMode mode)
+    {
+        _autoPage.Stop();
+        _settings = _settings with { Mode = mode };
         PushSettingsToReader(save: true);
         UpdateHeaderAndStatus();
     }
@@ -3016,6 +3024,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void BookStage_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        ResetAutoPage();
         ++_pageTurnToken;
         _pageTurnOverlay.Cancel();
         _pageTurnOverlay.InvalidateSnapshots();
@@ -3192,6 +3201,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _library.Kosync.PushBookAsync(_bookId);
         }
         _disposed = true;
+        _autoPage.Stop();
         ++_pageTurnToken;
         _pageTurnOverlay.Dispose();
         DisposeAudioPlayer();
