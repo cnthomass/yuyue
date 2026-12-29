@@ -1,0 +1,791 @@
+import SwiftUI
+import YuyueCore
+
+// MARK: - 自动翻页 (handsfree page turn)
+
+/// 划线导读: a hairline over the line being read, or nothing.
+enum AutoPageGuide: String, CaseIterable {
+    case none, pink, purple, blue, green, orange
+
+    var ink: Color {
+        switch self {
+        case .none: .clear
+        case .pink: Color(hex: "#FF719C")
+        case .purple: Color(hex: "#AF83FF")
+        case .blue: Color(hex: "#449AFF")
+        case .green: Color(hex: "#25BF86")
+        case .orange: Color(hex: "#FFA548")
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .none: String(localized: "无")
+        case .pink: String(localized: "粉色")
+        case .purple: String(localized: "紫色")
+        case .blue: String(localized: "蓝色")
+        case .green: String(localized: "绿色")
+        case .orange: String(localized: "橙色")
+        }
+    }
+}
+
+/// What the page-turn indicator shows at the bottom of the page.
+enum AutoPageHint: String, CaseIterable {
+    case line, seconds, lastThree, none
+
+    var title: String {
+        switch self {
+        case .line: String(localized: "进度线")
+        case .seconds: String(localized: "秒数")
+        case .lastThree: String(localized: "最后 3 秒")
+        case .none: String(localized: "关闭")
+        }
+    }
+}
+
+/// One screen as the reader measures it. Only counts and fractions — never book text.
+struct AutoPageLine: Equatable {
+    var left: Double
+    var right: Double
+    var bottom: Double
+}
+
+struct AutoPageSample: Equatable {
+    var units = 0
+    var images = 0
+    var chapterBottom: Double = 1_000_000
+    var lines: [AutoPageLine] = []
+}
+
+/// The settings of 自动翻页. Kept in UserDefaults so they survive reopening the book; the running
+/// state and the deadlines never do.
+struct AutoPageOptions: Equatable {
+    /// Smart pacing reads the page: characters per minute, 100...1500.
+    var smart = true
+    var rate = 600
+    /// Fixed pacing: tenths, 5...30 (0.5× ... 3.0×), 1× = 30 seconds a screen.
+    var speed = 10
+    /// 上下滚动 instead of 左右翻页.
+    var scroll = false
+    var guide: AutoPageGuide = .none
+    var hint: AutoPageHint = .line
+    /// 0 = no limit, -1 = end of chapter, 1...1440 = minutes.
+    var minutes = 0
+
+    static let chapterEnd = -1
+    private static let prefix = "reader.autoPage."
+
+    /// Seconds one screen is held, or how long a screenful takes to scroll by.
+    func duration(units: Int, images: Int) -> Double {
+        if !smart { return 300 / Double(min(30, max(5, speed))) }
+        let ms = Double(units) * 60_000 / Double(min(1500, max(100, rate))) + Double(images) * 3_000
+        return min(180, max(3, ms / 1000))
+    }
+
+    func duration(for sample: AutoPageSample) -> Double {
+        duration(units: sample.units, images: sample.images)
+    }
+
+    static func load(scroll: Bool) -> AutoPageOptions {
+        let d = UserDefaults.standard
+        func pick<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
+            d.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
+        }
+        return AutoPageOptions(
+            smart: d.object(forKey: prefix + "smart") as? Bool ?? true,
+            rate: min(1500, max(100, d.object(forKey: prefix + "rate") as? Int ?? 600)),
+            speed: min(30, max(5, d.object(forKey: prefix + "tenths") as? Int ?? 10)),
+            scroll: d.object(forKey: prefix + "scroll") as? Bool ?? scroll,
+            guide: pick(prefix + "guide", .none),
+            hint: pick(prefix + "hint", .line),
+            minutes: min(1440, max(chapterEnd, d.object(forKey: prefix + "minutes") as? Int ?? 0))
+        )
+    }
+
+    func save() {
+        let d = UserDefaults.standard
+        d.set(smart, forKey: Self.prefix + "smart")
+        d.set(rate, forKey: Self.prefix + "rate")
+        d.set(speed, forKey: Self.prefix + "tenths")
+        d.set(scroll, forKey: Self.prefix + "scroll")
+        d.set(guide.rawValue, forKey: Self.prefix + "guide")
+        d.set(hint.rawValue, forKey: Self.prefix + "hint")
+        d.set(minutes, forKey: Self.prefix + "minutes")
+    }
+}
+
+/// Where one auto-page cycle ended up.
+enum AutoPageStep: Equatable {
+    case ready, waiting, end, blocked
+}
+
+/// The running session of 自动翻页: mode, the deadline of the current screen, the sampled screen
+/// and the measured reading position. One per reader model; never persisted.
+@Observable
+final class AutoPage {
+    enum Mode { case off, running, paused }
+
+    var mode: Mode = .off
+    var panel = false
+    var touching = false
+    var options: AutoPageOptions?
+    /// What is left of the 定时停止 countdown, in seconds.
+    var remaining: Double = 0
+    var startedAt: Date?
+    var sample: AutoPageSample?
+    /// Bumped whenever the current screen's countdown must start over.
+    private(set) var generation = 0
+    private var timerChoice: Int?
+    /// The reader lifted a finger after holding: scrolling resumes after a short grace.
+    var released = false
+    /// Called once when a running or paused session ends (restores the reader's own layout).
+    @ObservationIgnored var onStop: (() -> Void)?
+
+    func begin(_ options: AutoPageOptions) {
+        if timerChoice != options.minutes {
+            timerChoice = options.minutes
+            remaining = Double(options.minutes) * 60
+        }
+        self.options = options
+        released = false
+        start()
+    }
+
+    func start() {
+        startedAt = nil
+        panel = false
+        mode = .running
+        generation += 1
+    }
+
+    func pause() {
+        if mode == .running { mode = .paused }
+    }
+
+    func stop() {
+        let wasActive = options != nil
+        mode = .off
+        panel = false
+        options = nil
+        timerChoice = nil
+        startedAt = nil
+        sample = nil
+        if wasActive { onStop?() }
+    }
+
+    /// Tapping the middle of the page: pause and open the panel.
+    func show() {
+        pause()
+        panel = true
+    }
+
+    func touch(_ down: Bool) {
+        if touching && !down { released = true }
+        touching = down
+        reset()
+    }
+
+    /// Restart the current screen's countdown (page turned, resized, re-entered).
+    func reset() {
+        if mode == .running {
+            startedAt = nil
+            generation += 1
+        }
+    }
+}
+
+// MARK: - Running one cycle
+
+extension AutoPage {
+    /// Runs inside `.task(id:)`: one pass = measure the screen, wait for its time, then turn or
+    /// scroll. A page turn, a resize or a pause invalidates the pass through `generation`.
+    @MainActor
+    static func run(_ model: ReaderModel) async {
+        let auto = model.autoPage
+        guard let options = auto.options, auto.mode == .running, !auto.panel, !auto.touching,
+              !model.isPlaying, !model.isVertical, model.supportsAutoPage, !model.autoPageBusy
+        else { return }
+        let token = auto.generation
+        func active() -> Bool {
+            auto.mode == .running && !auto.touching && auto.generation == token && !auto.panel &&
+                !model.autoPageBusy && !model.isPlaying && model.effectiveMode == (options.scroll ? .scrolled : .paginated)
+        }
+        let keepAwake = AutoPageAwake()
+        defer { keepAwake.end() }
+        // Let the new viewport and the current WebView come up, including a chapter reload.
+        try? await Task.sleep(for: .milliseconds(options.scroll && auto.released ? 1_000 : 240))
+        auto.released = false
+        guard active() else { return }
+        let pager = model.pager
+        guard await pager.autoWaitReady(scroll: options.scroll, timeout: .seconds(8)), active(),
+              let sample = await pager.autoScreen(columns: model.activeColumns), active()
+        else {
+            if token == auto.generation { auto.pause() }
+            return
+        }
+        auto.sample = sample
+        auto.startedAt = Date()
+        if options.scroll {
+            await runScroll(pager, options: options, first: sample, active: active)
+        } else {
+            await runPaged(model: model, options: options, sample: sample, active: active, token: token)
+        }
+    }
+
+    private static func runPaged(
+        model: ReaderModel, options: AutoPageOptions, sample: AutoPageSample,
+        active: () -> Bool, token: Int
+    ) async {
+        let auto = model.autoPage
+        let pager = model.pager
+        let duration = options.duration(for: sample)
+        guard active() else { return }
+        // 本章结束: one chapter may span several spine sections.
+        if options.minutes == AutoPageOptions.chapterEnd, model.atChapterEnd { return auto.stop() }
+        let deadline = Date().addingTimeInterval(duration)
+        while Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(120))
+            if !active() { return }
+            if options.minutes == AutoPageOptions.chapterEnd, model.atChapterEnd { return auto.stop() }
+        }
+        for attempt in 0...32 {
+            if !active() { return }
+            switch await pager.autoStep(section: model.section, page: model.page) {
+            case .end: return auto.stop()
+            case .blocked: return auto.pause()
+            case .waiting:
+                if attempt < 32 { try? await Task.sleep(for: .milliseconds(250)) }
+            case .ready:
+                if options.minutes == AutoPageOptions.chapterEnd, model.atChapterEnd { return auto.stop() }
+                await pager.autoTurnForward()
+                // The landing resets `generation`, so the loop ends here.
+                await sleepUnlessInvalidated(auto, token: token, seconds: 3)
+                return
+            }
+        }
+        if active() { auto.pause() }
+    }
+
+    private static func sleepUnlessInvalidated(_ auto: AutoPage, token: Int, seconds: Double) async {
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until {
+            if auto.mode != .running || auto.generation != token || auto.touching || auto.panel { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Smooth scrolling: integrate fractional pixels against display time; never catch up after a
+    /// stall. Mirrors Android's `runScroll`.
+    private static func runScroll(
+        _ pager: ReaderPager, options: AutoPageOptions, first: AutoPageSample, active: () -> Bool
+    ) async {
+        let startPage = pager.current
+        func still() -> Bool { active() && pager.current === startPage }
+        var sample = first
+        var y = await pager.autoScrollY() ?? 0
+        var sampledAt = y
+        var last = Date()
+        var waitingSince: Date?
+        while still() {
+            try? await Task.sleep(for: .milliseconds(16))
+            guard still() else { return }
+            let now = Date()
+            let dt = min(0.064, max(0, now.timeIntervalSince(last)))
+            last = now
+            guard let pos = await pager.autoScrollGeometry() else { return }
+            if abs(y - pos.y) > 2 { y = pos.y }
+            if abs(pos.y - sampledAt) >= pos.height / 2 && (options.smart || options.minutes == AutoPageOptions.chapterEnd) {
+                if let measured = await pager.autoScreen(columns: 1), still() {
+                    sample = measured
+                    sampledAt = pos.y
+                }
+            }
+            let chapterLimit = sampledAt + (sample.chapterBottom - 1) * pos.height
+            let limit = options.minutes == AutoPageOptions.chapterEnd
+                ? min(pos.maxY, max(0, chapterLimit))
+                : pos.maxY
+            if pos.y >= limit - 0.5 {
+                if options.minutes == AutoPageOptions.chapterEnd { return active() ? AutoPage.stopFromDriver(pager) : () }
+                if waitingSince == nil { waitingSince = now }
+                // Give the built-in continuous chapter handoff the first chance to swap pages.
+                if now.timeIntervalSince(waitingSince!) < 0.35 { continue }
+                if now.timeIntervalSince(waitingSince!) > 8 {
+                    return active() ? AutoPage.pauseFromDriver(pager) : ()
+                }
+                switch await pager.autoScrollEnd() {
+                case .end: return active() ? AutoPage.stopFromDriver(pager) : ()
+                case .blocked: return active() ? AutoPage.pauseFromDriver(pager) : ()
+                default: try? await Task.sleep(for: .milliseconds(120))
+                }
+            } else {
+                waitingSince = nil
+                y = min(limit, y + pos.height * dt / options.duration(for: sample))
+                await pager.autoScrollTo(y: y)
+            }
+        }
+    }
+
+    private static func stopFromDriver(_ pager: ReaderPager) { pager.autoOwner?.autoPage.stop() }
+    private static func pauseFromDriver(_ pager: ReaderPager) { pager.autoOwner?.autoPage.pause() }
+}
+
+/// Keeps the display awake while 自动翻页 runs.
+@MainActor
+final class AutoPageAwake {
+    #if os(iOS)
+    private let previous = UIApplication.shared.isIdleTimerDisabled
+    #endif
+    #if os(macOS)
+    private var activity: NSObjectProtocol?
+    #endif
+
+    init() {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #else
+        activity = ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "自动翻页")
+        #endif
+    }
+
+    func end() {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = previous
+        #else
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        #endif
+    }
+}
+
+// MARK: - Overlay: guide line, page-turn indicator, countdown
+
+struct AutoPageOverlay: View {
+    let model: ReaderModel
+
+    var body: some View {
+        let auto = model.autoPage
+        if let options = auto.options, auto.mode == .running, !auto.touching, !auto.panel,
+           let sample = auto.sample, let started = auto.startedAt {
+            TimelineView(.periodic(from: .now, by: 0.05)) { context in
+                let duration = max(0.1, options.duration(for: sample))
+                let elapsed = context.date.timeIntervalSince(started)
+                let fraction = min(1, max(0, elapsed / duration))
+                let remainingMs = max(0, duration - elapsed)
+                ZStack(alignment: .bottom) {
+                    if options.scroll {
+                        if options.guide != .none {
+                            GeometryReader { geo in
+                                let margin = model.activeSideMargin
+                                Path { p in
+                                    p.move(to: CGPoint(x: margin, y: geo.size.height * 0.42))
+                                    p.addLine(to: CGPoint(x: geo.size.width - margin, y: geo.size.height * 0.42))
+                                }
+                                .stroke(options.guide.ink, lineWidth: 1.5)
+                            }
+                            .allowsHitTesting(false)
+                        }
+                    } else {
+                        if options.guide != .none, !sample.lines.isEmpty {
+                            let line = sample.lines[min(sample.lines.count - 1, Int(fraction * Double(sample.lines.count)))]
+                            GeometryReader { geo in
+                                Path { p in
+                                    p.move(to: CGPoint(x: line.left * geo.size.width, y: line.bottom * geo.size.height + 1))
+                                    p.addLine(to: CGPoint(x: line.right * geo.size.width, y: line.bottom * geo.size.height + 1))
+                                }
+                                .stroke(options.guide.ink, lineWidth: 1.5)
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        if options.hint == .line {
+                            GeometryReader { geo in
+                                Rectangle()
+                                    .fill(model.paperTokens.accent)
+                                    .frame(width: geo.size.width * fraction, height: 2)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        if remainingMs > 0, options.hint == .seconds || (options.hint == .lastThree && remainingMs <= 3) {
+                            Text("\(Int(ceil(remainingMs)))")
+                                .font(.yy(size: 14, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(model.paperTokens.ink.opacity(options.hint == .seconds ? 1 : min(1, (3 - remainingMs + 0.05) / 0.55)))
+                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .background(model.paperTokens.bg.opacity(0.92), in: .rect(cornerRadius: 10))
+                                .padding(.trailing, 18).padding(.bottom, 34)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Panel
+
+/// 自动翻页 panel: smart vs fixed pacing, layout, guide line, page-turn indicator and the stop
+/// timer. Same controls and wording as Android's `AutoPageControls`.
+struct AutoPagePanel: View {
+    @Bindable var model: ReaderModel
+    @State private var options: AutoPageOptions
+    @State private var sample: AutoPageSample?
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: ReaderModel) {
+        self.model = model
+        _options = State(initialValue: AutoPageOptions.load(scroll: model.settings.mode == .scrolled))
+    }
+
+    private var auto: AutoPage { model.autoPage }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("自动翻页").font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
+                if auto.mode == .paused {
+                    Text("已暂停").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                }
+                Spacer()
+                Button { close() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: 28, height: 28)
+                        .background(YYColor.inset, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("关闭"))
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Segments(
+                        items: [(true, String(localized: "智能调速")), (false, String(localized: "固定时间"))],
+                        selection: Binding(get: { options.smart }, set: { set(options.smart == $0 ? options : options.with(smart: $0)) }),
+                        small: true
+                    ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
+                    AutoPageSpeedScale(options: options, sample: sample, change: set)
+                    Segments(
+                        items: [(false, String(localized: "左右翻页")), (true, String(localized: "上下滚动"))],
+                        selection: Binding(get: { options.scroll }, set: { set(options.scroll == $0 ? options : options.with(scroll: $0)) }),
+                        small: true
+                    ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
+                    guideChoices
+                    if !options.scroll {
+                        Text("翻页提示").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        Segments(
+                            items: AutoPageHint.allCases.map { ($0, $0.title) },
+                            selection: Binding(get: { options.hint }, set: { set(options.hint == $0 ? options : options.with(hint: $0)) }),
+                            small: true
+                        ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
+                    }
+                    timerOptions
+                }
+            }
+            Text(hint)
+                .font(.yy(size: 11.5))
+                .foregroundStyle(YYColor.t2)
+            HStack(spacing: 8) {
+                if auto.mode != .off {
+                    Button { close { auto.stop() } } label: {
+                        Text("关闭")
+                            .font(.yy(size: 13, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("yy.reader.autoPage.stop")
+                }
+                Button { start() } label: {
+                    Text(auto.mode == .paused ? String(localized: "继续") : String(localized: "开始"))
+                        .font(.yy(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(YYTint.standard.accent, in: .rect(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isPlaying || model.isVertical || autoBusy)
+                .opacity(model.isPlaying || model.isVertical || autoBusy ? 0.5 : 1)
+                .accessibilityIdentifier("yy.reader.autoPage.start")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .background(YYColor.bg)
+        .task(id: sampleKey) { await measure() }
+    }
+
+    private var sampleKey: String { "\(model.section ?? 0)-\(model.page)-\(model.activeColumns)-\(Int(model.activePageWidth))-\(Int(model.activePageHeight))" }
+
+    private var autoBusy: Bool { model.chromeShown || model.autoPageBusy }
+
+    private var hint: String {
+        if model.isVertical { return String(localized: "请先切换至横排。") }
+        if model.isPlaying { return String(localized: "请先暂停朗读。") }
+        return String(localized: "轻点屏幕中间暂停自动翻页。")
+    }
+
+    private func set(_ next: AutoPageOptions) {
+        options = next
+        next.save()
+    }
+
+    private func close(_ before: () -> Void = {}) {
+        before()
+        auto.panel = false
+        dismiss()
+    }
+
+    private func start() {
+        options.save()
+        model.beginAutoReading(options)
+        dismiss()
+    }
+
+    private func measure() async {
+        sample = nil
+        for _ in 0..<20 {
+            if let s = await model.pager.autoScreen(columns: model.activeColumns) {
+                sample = s
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private var guideChoices: some View {
+        HStack(spacing: 6) {
+            Text("划线导读").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            Spacer(minLength: 4)
+            ForEach(AutoPageGuide.allCases, id: \.self) { g in
+                Button { set(options.guide == g ? options : options.with(guide: g)) } label: {
+                    ZStack {
+                        Circle()
+                            .fill(g == .none ? YYColor.card : g.ink)
+                            .frame(width: 26, height: 26)
+                            .overlay(Circle().stroke(options.guide == g ? YYTint.standard.accent : Color.clear, lineWidth: 1.5))
+                        if g == .none {
+                            Text("∅").font(.yy(size: 13)).foregroundStyle(YYColor.t2)
+                        } else if options.guide == g {
+                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(g.title))
+                .accessibilityIdentifier("yy.reader.guide.\(g.rawValue)")
+            }
+        }
+    }
+
+    private var timerOptions: some View {
+        let presets = [15, 30, 45, 60]
+        let custom = options.minutes > 0 && !presets.contains(options.minutes)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("定时停止").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                Spacer()
+                Text(timerLabel).font(.yy(size: 12, weight: .medium)).foregroundStyle(YYTint.standard.accent)
+            }
+            HStack(spacing: 5) {
+                timerChip(String(localized: "不限时"), on: options.minutes == 0) { set(options.with(minutes: 0)) }
+                timerChip(String(localized: "本章结束"), on: options.minutes == AutoPageOptions.chapterEnd) {
+                    set(options.with(minutes: AutoPageOptions.chapterEnd))
+                }
+                timerChip(String(localized: "自定义"), on: custom) {
+                    set(options.with(minutes: options.minutes > 0 ? options.minutes : 10))
+                }
+            }
+            HStack(spacing: 5) {
+                ForEach(presets, id: \.self) { m in
+                    timerChip(String(localized: "\(m) 分钟"), on: !custom && options.minutes == m) {
+                        set(options.with(minutes: m))
+                    }
+                }
+            }
+            if custom {
+                HStack(spacing: 8) {
+                    Button { set(options.with(minutes: max(1, options.minutes - 1))) } label: {
+                        Text("−").font(.yy(size: 16)).frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(options.minutes <= 1)
+                    Slider(
+                        value: Binding(get: { Double(options.minutes) }, set: { set(options.with(minutes: min(1440, max(1, Int($0.rounded()))))) }),
+                        in: 1...1440
+                    )
+                    .tint(YYTint.standard.accent)
+                    Button { set(options.with(minutes: min(1440, options.minutes + 1))) } label: {
+                        Text("+").font(.yy(size: 16)).frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(options.minutes >= 1440)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("定时停止"))
+                .accessibilityValue(Text(timerLabel))
+            }
+        }
+    }
+
+    private var timerLabel: String {
+        switch options.minutes {
+        case AutoPageOptions.chapterEnd: String(localized: "本章结束")
+        case 0: String(localized: "不限时")
+        default: String(localized: "\(options.minutes) 分钟")
+        }
+    }
+
+    private func timerChip(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(on ? YYTint.standard.accent : YYColor.t1)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(on ? YYTint.standard.accent.opacity(0.14) : YYColor.card, in: .rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private extension AutoPageOptions {
+    func with(smart: Bool? = nil, rate: Int? = nil, speed: Int? = nil, scroll: Bool? = nil,
+              guide: AutoPageGuide? = nil, hint: AutoPageHint? = nil, minutes: Int? = nil) -> AutoPageOptions {
+        var o = self
+        if let smart { o.smart = smart }
+        if let rate { o.rate = rate }
+        if let speed { o.speed = speed }
+        if let scroll { o.scroll = scroll }
+        if let guide { o.guide = guide }
+        if let hint { o.hint = hint }
+        if let minutes { o.minutes = minutes }
+        return o
+    }
+}
+
+/// The speed control: live readout (`600 chars/min` + `≈ 179 chars · 18 s`) and a slider whose
+/// ticks run slow → fast, 100...1500 chars/min or 0.5× ... 3.0×.
+private struct AutoPageSpeedScale: View {
+    let options: AutoPageOptions
+    let sample: AutoPageSample?
+    let change: (AutoPageOptions) -> Void
+
+    var body: some View {
+        let smart = options.smart
+        let lo = smart ? 2 : 5
+        let value = smart ? options.rate / 50 : options.speed
+        let title = smart ? String(localized: "\(options.rate) 字/分钟") : String(format: "%.1f×", Double(options.speed) / 10)
+        let info: String = {
+            guard let sample else { return "…" }
+            let seconds = Int(options.duration(for: sample).rounded())
+            return String(localized: "本屏约 \(sample.units) 字 · \(seconds) 秒")
+        }()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.yy(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(YYTint.standard.accent)
+                Spacer()
+                Text(info).font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+            }
+            Slider(
+                value: Binding<Double>(
+                    get: { Double(value) },
+                    set: { (v: Double) in
+                        let n = min(30, max(lo, Int(v.rounded())))
+                        change(smart ? options.with(smart: true, rate: n * 50) : options.with(smart: false, speed: n))
+                    }
+                ),
+                in: Double(lo)...Double(30)
+            )
+            .tint(YYTint.standard.accent)
+            .accessibilityLabel(Text("翻页速度"))
+            .accessibilityValue(Text("\(title) · \(info)"))
+            HStack {
+                ForEach(ticks(smart: smart), id: \.self) { v in
+                    Text(label(v, lo: lo, smart: smart))
+                        .font(.yy(size: 11.5, weight: v == value ? .semibold : .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(v == value ? YYTint.standard.accent : YYColor.t2)
+                        .frame(maxWidth: .infinity, alignment: v == lo ? .leading : (v == 30 ? .trailing : .center))
+                        .onTapGesture {
+                            change(smart ? options.with(smart: true, rate: v * 50) : options.with(smart: false, speed: v))
+                        }
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(YYColor.card, in: .rect(cornerRadius: 16))
+    }
+
+    private func ticks(smart: Bool) -> [Int] {
+        smart ? [2, 6, 12, 18, 24, 30] : [5, 10, 15, 20, 25, 30]
+    }
+
+    private func label(_ v: Int, lo: Int, smart: Bool) -> String {
+        if v == lo { return String(localized: "慢") }
+        if v == 30 { return String(localized: "快") }
+        return smart ? "\(v * 50)" : String(format: "%.1f", Double(v) / 10)
+    }
+}
+
+/// The 更多 menu row that opens 自动翻页.
+struct AutoPageRow: View {
+    let auto: AutoPage
+    var ink: Color = YYColor.t1
+    var ink2: Color = YYColor.t2
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Text("自动翻页").font(.yy(size: 13, weight: .medium)).foregroundStyle(ink)
+                Spacer()
+                if auto.mode == .paused {
+                    Text("已暂停").font(.yy(size: 12)).foregroundStyle(ink2)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(ink2)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("yy.reader.autoPage")
+    }
+}
+
+/// Everything that must restart the running pass. Derived from observable state so SwiftUI
+/// re-creates the task exactly when the screen, the page, the settings or the session change.
+struct AutoPageTaskKey: Equatable {
+    let mode: AutoPage.Mode
+    let panel: Bool
+    let touching: Bool
+    let generation: Int
+    let section: UInt32?
+    let page: Int
+    let pageCount: Int
+    let columns: Int
+    let width: Double
+    let height: Double
+    let playing: Bool
+    let busy: Bool
+    let options: AutoPageOptions?
+    let layout: LayoutMode
+}
+
+/// The 定时停止 countdown only restarts when the session, the chosen minutes or a pause reason
+/// changes — never when a page turns.
+struct AutoPageTimerKey: Equatable {
+    let mode: AutoPage.Mode
+    let minutes: Int
+    let panel: Bool
+    let busy: Bool
+    let playing: Bool
+    let active: Bool
+}

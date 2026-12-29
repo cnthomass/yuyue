@@ -492,11 +492,15 @@ features:
     testing_ref: 一.12
     platforms:
       mac:
-        status: planned
-        note: Android 试用后再对齐计时和暂停策略
+        status: done
+        tests:
+          - apple:YuyueSnapshotTests/AutoPageTests.swift::testSmartPacingReadsTheScreen
+          - apple:YuyueSnapshotTests/AutoPageTests.swift::testTouchPauseStopAndRestartInvalidateTheCycle
       ios:
-        status: planned
-        note: Android 试用后再对齐计时和暂停策略
+        status: done
+        tests:
+          - apple:YuyueSnapshotTests/AutoPageTests.swift::testFixedPacingUsesTenths
+          - apple:YuyueSnapshotTests/AutoPageTests.swift::testResetOnlyRestartsARunningSession
       android:
         status: done
         tests:

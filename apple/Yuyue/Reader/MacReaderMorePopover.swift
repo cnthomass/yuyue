@@ -110,6 +110,29 @@ struct MacReaderMorePopover: View {
 
             // Section 2: Mid-Reading Controls (high-frequency only; one-time preferences live in 设置 › 阅读)
             VStack(spacing: 4) {
+                if model.supportsAutoPage {
+                    MacPopoverActionRow(
+                        icon: "play.circle",
+                        iconColor: model.autoPage.mode == .paused ? YYTint.standard.accent : ink2,
+                        title: String(localized: "自动翻页"),
+                        ink: ink,
+                        hoverBg: rowHover
+                    ) {
+                        HStack(spacing: 4) {
+                            if model.autoPage.mode == .paused {
+                                Text(String(localized: "已暂停"))
+                                    .font(.yy(size: 11, weight: .semibold))
+                                    .foregroundStyle(YYTint.standard.accent)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.yy(size: 9.5, weight: .semibold))
+                                .foregroundStyle(ink3)
+                        }
+                    } action: {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.autoPage.show() }
+                    }
+                }
                 let timerActive = ReaderTimerSummary.isAnyActive(player: model.player)
                 let timerUnit = format == .podcast ? String(localized: "集") : String(localized: "章")
                 MacPopoverActionRow(

@@ -976,7 +976,7 @@ final class ReaderPager: PlatformView {
     }
 
     /// Turns one page; at a section's first or last page, into the neighbouring section.
-    func turn(forward: Bool) {
+    func turn(forward: Bool, silent: Bool = false) {
         guard let current, let layout = current.layout else { return }
         let animated = !reduceMotion
         #if os(iOS)
@@ -997,7 +997,7 @@ final class ReaderPager: PlatformView {
                     if target >= 0 && target < layout.pageCount {
                         pendingTurn = 0
                         turn(to: target, animated: false)
-                        playManualTurnSound()
+                        if !silent { playManualTurnSound() }
                         return
                     }
                 } else {
@@ -1045,7 +1045,7 @@ final class ReaderPager: PlatformView {
             if target >= 0 && target < layout.pageCount {
                 pendingTurn = 0
                 turn(to: target, animated: animated)
-                playManualTurnSound()
+                if !silent { playManualTurnSound() }
                 return
             }
         }
@@ -1062,7 +1062,7 @@ final class ReaderPager: PlatformView {
         }
         pendingTurn = 0
         move(toSlot: j, animated: animated, snapEdge: true)
-        if mode == .paginated { playManualTurnSound() }
+        if !silent { playManualTurnSound() }
         #else
         let generation = current.generation
         let wantCover = mode == .paginated && pageTurn == .cover && !reduceMotion
@@ -1086,7 +1086,7 @@ final class ReaderPager: PlatformView {
                     applyMacVerticalSlideTransition(forward: forward)
                 }
                 current.page = min(landed, layout.pageCount - 1)
-                playManualTurnSound()
+                if !silent { playManualTurnSound() }
                 moved()
                 return
             }
@@ -1103,7 +1103,7 @@ final class ReaderPager: PlatformView {
                 applyMacVerticalSlideTransition(forward: forward)
             }
             move(toSlot: j, animated: jsAnimate, snapEdge: true)
-            if mode == .paginated { playManualTurnSound() }
+            if !silent { playManualTurnSound() }
         }
         #endif
     }
@@ -4036,5 +4036,128 @@ extension ReaderPager {
             version: curlSnapshotVersion
         )
         return curlSnapshotCache[key]
+    }
+}
+
+// MARK: - 自动翻页 (auto page turn)
+
+extension ReaderPager {
+    /// The model that owns this pager, when it is the reader's delegate.
+    var autoOwner: ReaderModel? { delegate as? ReaderModel }
+
+    /// What the current page is showing, measured in the page itself (counts and fractions only).
+    func autoScreen(columns: Int) async -> AutoPageSample? {
+        guard let cur = current, cur.isReady else { return nil }
+        guard let raw = await cur.ask("yy.autoScreen(c)", ["c": columns]) as? [String: Any] else { return nil }
+        let units = (raw["units"] as? NSNumber)?.intValue ?? 0
+        let images = (raw["images"] as? NSNumber)?.intValue ?? 0
+        let bottom = (raw["bottom"] as? NSNumber)?.doubleValue ?? 1_000_000
+        var lines: [AutoPageLine] = []
+        if let rows = raw["lines"] as? [[Any]] {
+            for row in rows where row.count >= 3 {
+                let l = (row[0] as? NSNumber)?.doubleValue ?? 0
+                let r = (row[1] as? NSNumber)?.doubleValue ?? 0
+                let y = (row[2] as? NSNumber)?.doubleValue ?? 0
+                lines.append(AutoPageLine(left: l, right: r, bottom: min(1, max(0, y))))
+            }
+        }
+        return AutoPageSample(units: units, images: images, chapterBottom: bottom, lines: lines)
+    }
+
+    /// True when the continuous scroll view is settled enough to drive.
+    var autoScrollReady: Bool {
+        mode == .scrolled && !continuousSwitching && !verticalTransitioning && !isReadingAloud && current?.isReady == true
+    }
+
+    /// Waits until the current page is laid out (and, for scrolling, ready to be scrolled).
+    func autoWaitReady(scroll: Bool, timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let cur = current, cur.isReady, !cur.webView.isHidden, webViewWindowVisible,
+               !scroll || autoScrollReady {
+                return true
+            }
+            if Task.isCancelled { return false }
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        return false
+    }
+
+    private var webViewWindowVisible: Bool {
+        guard let webView = current?.webView else { return false }
+        #if os(iOS)
+        return webView.window != nil && !webView.isHidden && webView.alpha > 0.01
+        #else
+        return webView.window != nil && !webView.isHidden && webView.alphaValue > 0.01
+        #endif
+    }
+
+    /// One auto turn: silent, and only when the current page is settled.
+    func autoStep(section: UInt32?, page: Int) async -> AutoPageStep {
+        #if os(iOS)
+        let gestureBusy = holding || coverActive || curlActive
+        #else
+        let gestureBusy = false
+        #endif
+        guard let cur = current, let sec = cur.section, sec == section, cur.page == page,
+              mode == .paginated, !isVertical, !isReadingAloud, !gestureBusy, pendingTurn == 0
+        else { return .blocked }
+        guard cur.isReady else { return .waiting }
+        guard let layout = cur.layout, layout.pageCount > 0 else { return .waiting }
+        if page + 1 < layout.pageCount { return .ready }
+        guard let i = slots.firstIndex(where: { $0 === cur }) else { return .blocked }
+        let j = i + 1
+        guard slots.indices.contains(j) else { return .end }
+        return slots[j].isReady ? .ready : .waiting
+    }
+
+    /// Turns one page forward without sound or haptics. The landing resets the countdown through
+    /// `pagerMoved` → `autoPage.reset()`.
+    func autoTurnForward() async {
+        guard mode == .paginated, !isVertical, let cur = current else { return }
+        let before = (cur.section, cur.page)
+        turn(forward: true, silent: true)
+        // macOS turns asynchronously; wait for the landing so the caller sees a settled page.
+        for _ in 0..<60 {
+            let now = (current?.section, current?.page)
+            if now != before { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            if Task.isCancelled { return }
+        }
+    }
+
+    /// Where the scrolled page is, how far it can go, and how tall one screen is.
+    func autoScrollGeometry() async -> (y: Double, maxY: Double, height: Double)? {
+        guard let cur = current, cur.isReady, mode == .scrolled else { return nil }
+        guard let raw = await cur.ask(
+            "({y: window.scrollY, maxY: Math.max(0, document.scrollingElement.scrollHeight - window.innerHeight), height: window.innerHeight})"
+        ) as? [String: Any] else { return nil }
+        let y = (raw["y"] as? NSNumber)?.doubleValue ?? 0
+        let maxY = (raw["maxY"] as? NSNumber)?.doubleValue ?? 0
+        let height = max(1, (raw["height"] as? NSNumber)?.doubleValue ?? 1)
+        return (y, maxY, height)
+    }
+
+    func autoScrollY() async -> Double? {
+        await autoScrollGeometry()?.y
+    }
+
+    func autoScrollTo(y: Double) async {
+        guard let cur = current, cur.isReady else { return }
+        cur.call("window.scrollTo(0, yy)", ["yy": y])
+    }
+
+    /// At the bottom of the current section: hand over to the next one through the built-in
+    /// continuous chapter swap.
+    func autoScrollEnd() async -> AutoPageStep {
+        guard mode == .scrolled, let cur = current, let i = slots.firstIndex(where: { $0 === cur }) else {
+            return .blocked
+        }
+        if continuousSwitching || verticalTransitioning { return .waiting }
+        let j = i + 1
+        guard slots.indices.contains(j) else { return .end }
+        guard slots[j].isReady else { return .waiting }
+        handleContinuousEdge(forward: true, carry: 0)
+        return .ready
     }
 }

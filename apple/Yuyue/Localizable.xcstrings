@@ -4676,6 +4676,22 @@
         }
       }
     },
+    "%lld 字/分钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld chars/min"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 字/分鐘"
+          }
+        }
+      }
+    },
     "%lld 小时" : {
       "localizations" : {
         "en" : {
@@ -17520,6 +17536,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不限"
+          }
+        }
+      }
+    },
+    "不限时" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No limit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不限時"
           }
         }
       }
@@ -33628,6 +33660,22 @@
         }
       }
     },
+    "划线导读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guide line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "劃線導讀"
+          }
+        }
+      }
+    },
     "划线样式" : {
       "localizations" : {
         "en" : {
@@ -44408,6 +44456,22 @@
         }
       }
     },
+    "固定时间" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fixed time"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "固定時間"
+          }
+        }
+      }
+    },
     "固定窗口" : {
       "localizations" : {
         "en" : {
@@ -51436,6 +51500,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "定時"
+          }
+        }
+      }
+    },
+    "定时停止" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop timer"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定時停止"
           }
         }
       }
@@ -81916,6 +81996,22 @@
         }
       }
     },
+    "智能调速" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smart speed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "智慧調速"
+          }
+        }
+      }
+    },
     "智能（外文译文 / 下句）" : {
       "localizations" : {
         "en" : {
@@ -83791,6 +83887,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最可能"
+          }
+        }
+      }
+    },
+    "最后 3 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 3 s"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後 3 秒"
           }
         }
       }
@@ -88254,6 +88366,22 @@
         }
       }
     },
+    "本屏约 %lld 字 · %lld 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "≈ %lld chars · %lld s"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本螢幕約 %lld 字 · %lld 秒"
+          }
+        }
+      }
+    },
     "本月" : {
       "localizations" : {
         "en" : {
@@ -92580,6 +92708,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "櫻霧"
+          }
+        }
+      }
+    },
+    "橙色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orange"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "橙色"
           }
         }
       }
@@ -108767,6 +108911,22 @@
         }
       }
     },
+    "秒数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seconds"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "秒數"
+          }
+        }
+      }
+    },
     "移出 %@" : {
       "localizations" : {
         "en" : {
@@ -113386,6 +113546,22 @@
         }
       }
     },
+    "紫色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purple"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紫色"
+          }
+        }
+      }
+    },
     "繁体中文" : {
       "localizations" : {
         "en" : {
@@ -114892,6 +115068,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "綠點代表含免費額度，鑰匙圖示代表可直接複用「書伴」已填的 Key"
+          }
+        }
+      }
+    },
+    "绿色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Green"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "綠色"
           }
         }
       }
@@ -116424,6 +116616,22 @@
         }
       }
     },
+    "翻页提示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page turn indicator"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻頁提示"
+          }
+        }
+      }
+    },
     "翻页方式" : {
       "localizations" : {
         "en" : {
@@ -116452,6 +116660,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "翻頁輕震"
+          }
+        }
+      }
+    },
+    "翻页速度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page turn speed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "翻頁速度"
           }
         }
       }
@@ -117486,6 +117710,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動縮短音訊中的過長靜音停頓"
+          }
+        }
+      }
+    },
+    "自动翻页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto page turn"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動翻頁"
           }
         }
       }
@@ -124833,6 +125073,22 @@
         }
       }
     },
+    "请先切换至横排。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to horizontal text first."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先切換至橫排。"
+          }
+        }
+      }
+    },
     "请先划选想问的句子，或直接说出词句、人名。" : {
       "localizations" : {
         "en" : {
@@ -125250,6 +125506,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請先填好介面位址"
+          }
+        }
+      }
+    },
+    "请先暂停朗读。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause read-aloud first."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先暫停朗讀。"
           }
         }
       }
@@ -130341,6 +130613,22 @@
         }
       }
     },
+    "轻点屏幕中间暂停自动翻页。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the center of the screen to pause."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輕點螢幕中間暫停自動翻頁。"
+          }
+        }
+      }
+    },
     "轻点录下翻书或轻敲桌面" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -135361,6 +135649,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進度和書籤、筆記和生詞、設定和替換規則、書籍檔案、有聲書錄音"
+          }
+        }
+      }
+    },
+    "进度线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進度線"
           }
         }
       }
