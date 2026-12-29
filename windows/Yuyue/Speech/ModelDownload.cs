@@ -20,14 +20,39 @@ public static class ModelDownload
 
     private static readonly System.TimeSpan RequestStallTimeout = System.TimeSpan.FromSeconds(30);
 
-    private static readonly HttpClient Http = new(new HttpClientHandler
+    internal static readonly string DefaultUserAgent = ResolveDefaultUserAgent();
+
+    internal static readonly HttpClient Http = CreateHttpClient();
+
+    private static string ResolveDefaultUserAgent()
     {
-        AllowAutoRedirect = true,
-        MaxAutomaticRedirections = 10,
-    })
+        try
+        {
+            var v = typeof(ModelDownload).Assembly.GetName().Version;
+            if (v is not null && (v.Major > 0 || v.Minor > 0 || v.Build > 0))
+                return $"Yuyue/{v.Major}.{v.Minor}.{Math.Max(0, v.Build)} (Windows)";
+        }
+        catch { }
+        return "Yuyue/1.0 (Windows)";
+    }
+
+    internal static HttpClient CreateHttpClient(HttpMessageHandler? handler = null)
     {
-        Timeout = System.Threading.Timeout.InfiniteTimeSpan,
-    };
+        var client = new HttpClient(
+            handler ?? new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                MaxAutomaticRedirections = 10,
+            },
+            disposeHandler: handler is null)
+        {
+            Timeout = System.Threading.Timeout.InfiniteTimeSpan,
+        };
+        // ModelScope's LFS CDN (Tengine) blocks requests without a User-Agent header with 403
+        // (`X-Tengine-Error: denied by UA ACL = blacklist`); .NET HttpClient sends none by default.
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(DefaultUserAgent);
+        return client;
+    }
 
     /// <summary>
     /// Returns <c>true</c> when Windows reports a metered / roaming / over-data-limit connection.
@@ -108,15 +133,26 @@ public static class ModelDownload
     /// 多源自动回退 + HTTP Range 断点续传；支持 <c>file://</c> 本地源，单包超过 30 秒无字节流入即切源；
     /// 取消或断网时保留 <paramref name="partFile"/>，仅当 BLAKE3 校验失败时删除损坏文件并切换下一个源重下。
     /// </summary>
-    public static async Task DownloadWithResumeAsync(
+    public static Task DownloadWithResumeAsync(
         IReadOnlyList<string> urls,
         string partFile,
         long expectedBytes,
         string? expectedBlake3,
         Action<long, long> onBytes,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        DownloadWithResumeAsync(urls, partFile, expectedBytes, expectedBlake3, onBytes, ct, httpClient: null);
+
+    internal static async Task DownloadWithResumeAsync(
+        IReadOnlyList<string> urls,
+        string partFile,
+        long expectedBytes,
+        string? expectedBlake3,
+        Action<long, long> onBytes,
+        CancellationToken ct,
+        HttpClient? httpClient)
     {
         if (urls.Count == 0) throw new InvalidOperationException("没有可用的下载地址");
+        var client = httpClient ?? Http;
         string? parent = Path.GetDirectoryName(partFile);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
@@ -147,11 +183,11 @@ public static class ModelDownload
                 else
                 {
                     bool hadPartial = File.Exists(partFile) && new FileInfo(partFile).Length > 0;
-                    await StreamOneSourceAsync(url, partFile, expectedBytes, expectedBlake3, onBytes, ct);
+                    await StreamOneSourceAsync(url, partFile, expectedBytes, expectedBlake3, onBytes, ct, client);
                     if (hadPartial && !await MatchesDigestAsync(partFile, expectedBlake3, expectedBytes, ct))
                     {
                         if (File.Exists(partFile)) File.Delete(partFile);
-                        await StreamOneSourceAsync(url, partFile, expectedBytes, expectedBlake3, onBytes, ct);
+                        await StreamOneSourceAsync(url, partFile, expectedBytes, expectedBlake3, onBytes, ct, client);
                     }
                 }
                 if (await MatchesDigestAsync(partFile, expectedBlake3, expectedBytes, ct))
@@ -202,10 +238,11 @@ public static class ModelDownload
         long expectedBytes,
         string? expectedBlake3,
         Action<long, long> onBytes,
-        CancellationToken ct)
+        CancellationToken ct,
+        HttpClient client)
     {
         long offset = File.Exists(partFile) ? new FileInfo(partFile).Length : 0;
-        var outcome = await FetchRangeAsync(url, partFile, offset, expectedBytes, onBytes, ct);
+        var outcome = await FetchRangeAsync(url, partFile, offset, expectedBytes, onBytes, ct, client);
         if (outcome == RangeFetchOutcome.RangeNotSatisfiable)
         {
             if (offset > 0 && await MatchesDigestAsync(partFile, expectedBlake3, expectedBytes, ct))
@@ -214,14 +251,14 @@ public static class ModelDownload
                 return;
             }
             if (File.Exists(partFile)) File.Delete(partFile);
-            var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct);
+            var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct, client);
             if (retry != RangeFetchOutcome.Ok)
                 throw new HttpRequestException("下载服务响应异常，请重试");
         }
         else if (outcome == RangeFetchOutcome.MismatchedPartialRestart)
         {
             if (File.Exists(partFile)) File.Delete(partFile);
-            var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct);
+            var retry = await FetchRangeAsync(url, partFile, 0, expectedBytes, onBytes, ct, client);
             if (retry != RangeFetchOutcome.Ok)
                 throw new HttpRequestException("下载服务响应异常，请重试");
         }
@@ -233,7 +270,8 @@ public static class ModelDownload
         long offset,
         long expectedBytes,
         Action<long, long> onBytes,
-        CancellationToken ct)
+        CancellationToken ct,
+        HttpClient client)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         if (offset > 0)
@@ -243,7 +281,7 @@ public static class ModelDownload
 
         using var headCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         headCts.CancelAfter(RequestStallTimeout);
-        using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headCts.Token);
+        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headCts.Token);
         if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
             return RangeFetchOutcome.RangeNotSatisfiable;
         resp.EnsureSuccessStatusCode();

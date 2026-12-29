@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -164,6 +167,74 @@ public sealed class CohereAndOfflineVoiceTests
         var global = ModelDownload.HuggingFaceFallbackUrls(hf, preferChina: false);
         Assert.Single(global);
         Assert.Equal(hf, global[0]);
+    }
+
+    private sealed class UserAgentCheckingHandler : HttpMessageHandler
+    {
+        private readonly byte[] _payload;
+        public string? ObservedUserAgent { get; private set; }
+
+        public UserAgentCheckingHandler(byte[] payload)
+        {
+            _payload = payload;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            ObservedUserAgent = request.Headers.UserAgent.ToString();
+            if (request.Headers.UserAgent.Count == 0 || string.IsNullOrWhiteSpace(ObservedUserAgent))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    Content = new StringContent("denied by UA ACL = blacklist", Encoding.UTF8, "text/html"),
+                });
+            }
+
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(_payload),
+            };
+            resp.Content.Headers.ContentLength = _payload.Length;
+            return Task.FromResult(resp);
+        }
+    }
+
+    [Fact]
+    public async Task ModelDownloadSendsNonEmptyUserAgentHeaderForMirrorCompatibility()
+    {
+        Assert.NotEmpty(ModelDownload.Http.DefaultRequestHeaders.UserAgent);
+        string staticUa = ModelDownload.Http.DefaultRequestHeaders.UserAgent.ToString();
+        Assert.Contains("Yuyue/", staticUa);
+        Assert.Contains("Windows", staticUa);
+
+        byte[] payload = Encoding.UTF8.GetBytes("yuyue-model-download-ua-check");
+        string sha256Digest = "sha256:" + Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        string dir = Path.Combine(Path.GetTempPath(), $"yuyue-model-dl-ua-{Guid.NewGuid():N}");
+        string partFile = Path.Combine(dir, "sample.bin.part");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using var handler = new UserAgentCheckingHandler(payload);
+            using var client = ModelDownload.CreateHttpClient(handler);
+            long reportedDone = 0;
+
+            await ModelDownload.DownloadWithResumeAsync(
+                ["https://modelscope.cn/models/nowtin/yuyue-models/resolve/master/sample.bin"],
+                partFile,
+                payload.Length,
+                sha256Digest,
+                (done, _) => reportedDone = done,
+                CancellationToken.None,
+                client);
+
+            Assert.Equal(staticUa, handler.ObservedUserAgent);
+            Assert.Equal(payload.Length, reportedDone);
+            Assert.Equal(payload, File.ReadAllBytes(partFile));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
     [Fact]
