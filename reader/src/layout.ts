@@ -146,6 +146,39 @@ function setMarkers(n: number, W: number, H: number): void {
   }
 }
 
+/** Single-raster SVG covers (Calibre, InDesign, Sigil, KindleUnpack) often set
+ *  `preserveAspectRatio="none"` or omit `viewBox`, causing severe stretching in wide viewports.
+ *  Fix them unconditionally across paginated, scrolled, and text-classified cover sections while
+ *  leaving composite vector/lettered SVGs untouched. */
+function normalizeCoverSvgs(): void {
+  const svgs = content.querySelectorAll('svg');
+  for (let i = 0; i < svgs.length; i++) {
+    const svg = svgs[i];
+    const images = svg.querySelectorAll('image');
+    if (images.length !== 1) continue;
+    if (svg.querySelector('path, rect, circle, ellipse, polygon, polyline, line, text, use, foreignObject')) continue;
+    const picture = images[0];
+    for (const node of [svg, picture]) {
+      const par = node.getAttribute('preserveAspectRatio');
+      if (par && /\bnone\b/i.test(par)) {
+        node.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+      }
+    }
+    if (!svg.hasAttribute('viewBox')) {
+      const parseDim = (el: Element, attr: string): number => {
+        const raw = (el.getAttribute(attr) || '').trim();
+        if (!raw || raw.endsWith('%')) return NaN;
+        return parseFloat(raw);
+      };
+      const w = parseDim(svg, 'width') || parseDim(picture, 'width');
+      const h = parseDim(svg, 'height') || parseDim(picture, 'height');
+      if (isFinite(w) && w > 0 && isFinite(h) && h > 0) {
+        svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      }
+    }
+  }
+}
+
 /** Picture-only sections (core: data-kind="image") must stay on one page. reader.css centres the
  *  picture and limits it to the column height; when a caption or a second picture pushes the
  *  section past that, shrink the pictures by the excess.
@@ -306,6 +339,7 @@ export function measure(): boolean {
   state.H = H;
   setVar('--yy-pw', W + 'px');
   setVar('--yy-ph', H + 'px');
+  normalizeCoverSvgs();
   fitInlineGlyphs(content);
 
   if (mode() === 'paginated') {

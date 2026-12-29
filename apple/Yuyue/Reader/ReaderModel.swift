@@ -283,6 +283,8 @@ final class ReaderModel {
     /// The sentence the reader is at in the current section: the one being read aloud, or the
     /// first on the page.
     private(set) var sentence = 0
+    /// Monotonic furthest section ever reached in this book (for permanent TOC read markers).
+    private(set) var furthestSection: UInt32 = 0
     var marks: [Mark] = []
     var bookmarks: [Bookmark] = []
     var times: [UInt32: SectionTime] = [:]
@@ -638,6 +640,7 @@ final class ReaderModel {
             let mine = try? core.progress(bookId: bookID)
             let latest = try? core.latestProgress(bookId: bookID)
             var position = intent == .listenFromStart ? start : mine?.position ?? latest?.position ?? start
+            furthestSection = max((try? core.furthestSection(bookId: bookID)) ?? 0, position.section)
             if case .at(let there, let query, let hit) = intent {
                 position = there
                 if let query, !query.isEmpty {
@@ -1699,6 +1702,7 @@ final class ReaderModel {
     // MARK: Progress
 
     private func save(_ position: Position) {
+        if position.section > furthestSection { furthestSection = position.section }
         guard position != saved, !retired else { return }
         saved = position
         RestReminderManager.shared.recordActivity()
@@ -1789,6 +1793,9 @@ extension ReaderModel: ReaderPagerDelegate {
             #endif
         }
         section = current.section
+        if let sec = current.section, sec > furthestSection {
+            furthestSection = sec
+        }
         page = current.page
         pageCount = layout.pageCount
         activePageWidth = layout.pageWidth > 0 ? layout.pageWidth : Double(pager.bounds.width)

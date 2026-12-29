@@ -179,6 +179,36 @@ test('late pictures re-lay out and post `layout`', async ({ page }) => {
   expect((await checkPaginated(page)).problems).toEqual([]);
 });
 
+test('landscape preserves a portrait SVG cover even when the EPUB requests stretching', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await page.route('**/hlm/s/0.html', async route => {
+    const response = await route.fetch();
+    const body = (await response.text())
+      .replace('xMidYMid meet', 'defer NONE')
+      .replace('<image ', '<g><image preserveAspectRatio="none" ')
+      .replace('</svg>', '</g></svg>');
+    await route.fulfill({ response, body });
+  });
+  await open(page, 'hlm/s/0.html');
+  const result = await page.evaluate(() => {
+    const pic = document.querySelector('svg image') as SVGImageElement;
+    const matrix = pic.getScreenCTM()!;
+    return { x: matrix.a, y: matrix.d, align: pic.preserveAspectRatio.baseVal.align };
+  });
+  expect(result.x).toBeGreaterThan(0);
+  expect(result.x).toBeCloseTo(result.y, 4);
+  expect(result.align).toBe(6); // SVG_PRESERVEASPECTRATIO_XMIDYMID
+
+  // Scrolled mode must also preserve cover aspect ratio (no stretching).
+  await page.evaluate(() => (window as any).yy.applySettings({ mode: 'scrolled' }));
+  const scrolled = await page.evaluate(() => {
+    const pic = document.querySelector('svg image') as SVGImageElement;
+    const matrix = pic.getScreenCTM()!;
+    return { x: matrix.a, y: matrix.d };
+  });
+  expect(scrolled.x).toBeCloseTo(scrolled.y, 4);
+});
+
 test('picture-only sections are one centred page', async ({ page }) => {
   for (const doc of ['pride/s/0.html', 'hlm/s/0.html']) {
     await open(page, doc);

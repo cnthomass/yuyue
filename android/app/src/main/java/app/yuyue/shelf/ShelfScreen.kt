@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import app.yuyue.design.trackBookHeroBounds
+import app.yuyue.library.effectiveProgress
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import android.net.Uri
@@ -922,7 +923,7 @@ private fun Cell(
                         Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                     }
                 } else if (book.available) {
-                    ShelfStatusTag(book.status, book.shelfNote, book.progress)
+                    ShelfStatusTag(book.status, book.shelfNote, book.effectiveProgress)
                 } else {
                     Text(
                         book.shelfNote,
@@ -1019,7 +1020,7 @@ private fun ShelfListRow(
                             Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                         }
                     } else if (book.available) {
-                        ShelfStatusTag(book.status, book.shelfNote, book.progress)
+                        ShelfStatusTag(book.status, book.shelfNote, book.effectiveProgress)
                     } else {
                         Text(
                             book.shelfNote,
@@ -1196,9 +1197,9 @@ private fun BookMenu(library: Library, book: BookSummary, shown: Boolean, dismis
         HorizontalDivider(color = YY.c.line)
         val audio = book.format == BookFormat.AUDIO
         val resume = when {
-            audio -> if (book.progress > 0) t("接着听") else t("开始听")
+            audio -> if (book.effectiveProgress > 0) t("接着听") else t("开始听")
             book.status == ReadingStatus.FINISHED -> t("重读")
-            else -> if (book.progress > 0) t("接着读") else t("开始读")
+            else -> if (book.effectiveProgress > 0) t("接着读") else t("开始读")
         }
         Item(resume, if (audio) Icons.headphones else Icons.book) { dismiss(); library.open(book, if (audio) Library.OpenIntent.Listen else null) }
         Item(t("从头听"), Icons.headphones) { dismiss(); library.open(book, Library.OpenIntent.ListenFromStart) }
@@ -1240,8 +1241,8 @@ fun BookPreview(book: BookSummary) {
                 book.author?.let { Text(it, fontSize = 12.sp, color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 112.dp).alignByBaseline()) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (book.progress > 0 && book.status != ReadingStatus.FINISHED) {
-                    ProgressLine(book.progress, 2.5.dp, Modifier.weight(1f))
+                if (book.effectiveProgress > 0 && book.status != ReadingStatus.FINISHED) {
+                    ProgressLine(book.effectiveProgress, 2.5.dp, Modifier.weight(1f))
                 }
                 Text(book.remaining, fontSize = 12.sp, color = YY.c.t2, style = YY.tnum, maxLines = 1)
             }

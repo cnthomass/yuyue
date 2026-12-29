@@ -559,7 +559,7 @@ struct BookRecordCard: View {
                     progressMetaLine
                     ChapterBar(
                         rows: rows,
-                        progress: book.progress,
+                        progress: book.displayedProgress,
                         height: 3.5,
                         muted: book.status == .paused || book.status == .dropped
                     )
@@ -674,7 +674,7 @@ struct BookRecordCard: View {
     private var leftLine: String {
         switch book.status {
         case .reading, .paused, .dropped:
-            return book.progress > 0 ? book.remaining : ""
+            return book.displayedProgress > 0 ? book.remaining : ""
         case .want:
             return BookSummary.ago(book.addedAt) + String(localized: "加的")
         case .finished:
@@ -1176,7 +1176,7 @@ struct ChapterRow: Identifiable {
 
 enum Chapters {
     /// The chapters from the book's contents (top level), or its sections when it has none.
-    static func rows(_ detail: BookDetail, at position: Position?) -> [ChapterRow] {
+    static func rows(_ detail: BookDetail, at position: Position?, furthestSection: UInt32 = 0, furthestProgress: Double = 0) -> [ChapterRow] {
         let sections = detail.sections
         // From where reading starts: the title page and the book's own contents page aren't chapters.
         let first = detail.start
@@ -1207,7 +1207,9 @@ enum Chapters {
             let span = from < to ? Array(from..<to) : [from]
             let spanUnits = span.reduce(0.0) { $0 + (units.indices.contains($1) ? units[$1] : 0) }
             let state: ChapterRow.State
-            if detail.summary.status == .finished || at >= to {
+            if detail.summary.status == .finished
+                || at >= to
+                || (at < from && (Int(furthestSection) >= to || (to == sections.count && furthestProgress >= 0.985))) {
                 state = .read
             } else if at >= from, let position {
                 let before = span.filter { $0 < at }.reduce(0.0) { $0 + units[$1] }

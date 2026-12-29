@@ -22,6 +22,71 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
+    public void NarratorsAreIndependentAcrossBookLanguages()
+    {
+        var prefs = new DevicePrefs { VoiceId = "zh", VoiceIdEn = "en" };
+        prefs.SetVoiceForLanguage("ja-JP", "nanami");
+        prefs.SetVoiceForLanguage("fr_FR", "denise");
+        prefs.SetVoiceForLanguage("de-DE", "katja");
+        prefs.SetVoiceForLanguage("ko-KR", "sunhi");
+        prefs.SetVoiceForLanguage("es-ES", "elvira");
+        Assert.Equal("nanami", prefs.GetVoiceForLanguage("ja"));
+        Assert.Equal("denise", prefs.GetVoiceForLanguage("fr-CA"));
+        Assert.Equal("katja", prefs.GetVoiceForLanguage("de"));
+        Assert.Equal("sunhi", prefs.GetVoiceForLanguage("ko"));
+        Assert.Equal("elvira", prefs.GetVoiceForLanguage("es-MX"));
+        Assert.Equal("zh", prefs.GetVoiceForLanguage("zh-CN"));
+        Assert.Equal("en", prefs.GetVoiceForLanguage("en-GB"));
+        Assert.Equal("", prefs.GetVoiceForLanguage("it-IT"));
+
+        // ClearVoicesMatching clears every language slot pointing to a disconnected provider
+        prefs.SetVoiceForLanguage("de", "cloud.local.katja");
+        prefs.SetVoiceForLanguage("ko", "cloud.local.sunhi");
+        prefs.ClearVoicesMatching(v => v.StartsWith("cloud.local.", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("", prefs.GetVoiceForLanguage("de"));
+        Assert.Equal("", prefs.GetVoiceForLanguage("ko"));
+        Assert.Equal("zh", prefs.GetVoiceForLanguage("zh-CN"));
+    }
+
+    [Fact]
+    public void CustomTtsAdvancedParams_BuildBodyValidatesJsonAndInvalidatesCacheKey()
+    {
+        Assert.True(CloudVoiceService.TryValidateJsonObject("", out _));
+        Assert.True(CloudVoiceService.TryValidateJsonObject("{\"speed\": 1.1}", out _));
+        Assert.False(CloudVoiceService.TryValidateJsonObject("[1, 2]", out string? arrErr));
+        Assert.Equal("附加 JSON 参数格式有误，需为 JSON 对象", arrErr);
+        Assert.False(CloudVoiceService.TryValidateJsonObject("{bad", out string? badErr));
+        Assert.Equal("附加 JSON 参数格式有误，需为 JSON 对象", badErr);
+
+        var adv = new CustomTtsAdvancedParams
+        {
+            ResponseFormat = "mp3",
+            LanguageParamMode = "auto",
+            DefaultInstructions = "calm narrator",
+            ExtraBodyJson = "{\"speed\": 1.15, \"input\": \"SHOULD_NOT_OVERWRITE\"}",
+            CustomHeadersJson = "{\"X-Test-Header\": \"abc\"}",
+        };
+        string bodyJson = CloudVoiceService.BuildLocalCustomBodyJson(
+            "kokoro", "v1", "Hello world", "ja-JP", new CloudVoiceActing(), adv);
+        using var doc = JsonDocument.Parse(bodyJson);
+        Assert.Equal("kokoro", doc.RootElement.GetProperty("model").GetString());
+        Assert.Equal("v1", doc.RootElement.GetProperty("voice").GetString());
+        Assert.Equal("Hello world", doc.RootElement.GetProperty("input").GetString());
+        Assert.Equal("mp3", doc.RootElement.GetProperty("response_format").GetString());
+        Assert.Equal("ja", doc.RootElement.GetProperty("language").GetString());
+        Assert.Equal("calm narrator", doc.RootElement.GetProperty("instructions").GetString());
+        Assert.Equal(1.15, doc.RootElement.GetProperty("speed").GetDouble(), 3);
+
+        var headers = CloudVoiceService.ParseCustomHeaders(adv.CustomHeadersJson);
+        Assert.Equal("abc", headers["X-Test-Header"]);
+
+        string sig1 = CloudVoiceService.ComputeCustomParamsSignature(adv, "http://127.0.0.1:8000/v1", "kokoro", "ja-JP");
+        string sig2 = CloudVoiceService.ComputeCustomParamsSignature(adv, "http://127.0.0.1:8000/v1", "kokoro", "fr-FR");
+        Assert.Equal(16, sig1.Length);
+        Assert.NotEqual(sig1, sig2);
+    }
+
+    [Fact]
     public void CompanionUsageLedger_Persists30DaysAndEnforcesLlmAndTtsCaps()
     {
         long llmCap = 10_000;

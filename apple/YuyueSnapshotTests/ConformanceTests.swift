@@ -92,6 +92,10 @@ struct ConformanceTests {
             case "assert_progress":
                 let core = try #require(cores[step["device"] as? String ?? ""])
                 let bookId = try #require(vars[step["book"] as? String ?? ""])
+                if let expected = step["furthest_section"] as? Int {
+                    let furthest = try core.furthestSection(bookId: bookId)
+                    #expect(Int(furthest) == expected)
+                }
                 let kind = try #require(step["kind"] as? String)
                 let got = kind == "own" ? try core.progress(bookId: bookId) : try core.latestProgress(bookId: bookId)
                 let present = try #require(step["present"] as? Bool)

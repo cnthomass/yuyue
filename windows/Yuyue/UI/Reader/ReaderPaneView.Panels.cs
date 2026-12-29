@@ -509,8 +509,11 @@ public sealed partial class ReaderPaneView
                 {
                     string title = _detail.Sections[i].Title ?? L10n.T($"第 {i + 1} 节");
                     if (!string.IsNullOrWhiteSpace(q) && !title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
-                    var b = AddTocButton(listStack, title, 0, i, null, -1, i == _currentSection, p, tc);
-                    if (i == _currentSection && activeBtn is null) activeBtn = b;
+                    bool isCur = i == _currentSection;
+                    uint endSec = i + 1;
+                    bool isPast = !isCur && IsTocSectionPast(endSec);
+                    var b = AddTocButton(listStack, title, 0, i, endSec, null, -1, isCur, isPast, p, tc);
+                    if (isCur && activeBtn is null) activeBtn = b;
                 }
             }
             else
@@ -521,7 +524,9 @@ public sealed partial class ReaderPaneView
                     var item = items[idx];
                     if (!string.IsNullOrWhiteSpace(q) && !item.Title.Contains(q, StringComparison.OrdinalIgnoreCase)) continue;
                     bool isCur = activeIdx >= 0 ? idx == activeIdx : item.Section == _currentSection;
-                    var b = AddTocButton(listStack, item.Title, item.Depth, item.Section, item.Anchor, idx, isCur, p, tc);
+                    uint endSec = ResolveTocEndSection(items, idx);
+                    bool isPast = !isCur && IsTocSectionPast(endSec);
+                    var b = AddTocButton(listStack, item.Title, item.Depth, item.Section, endSec, item.Anchor, idx, isCur, isPast, p, tc);
                     if (isCur && activeBtn is null) activeBtn = b;
                 }
             }
@@ -610,24 +615,53 @@ public sealed partial class ReaderPaneView
         }
     }
 
+    private uint _furthestSection;
+
+    private uint ResolveTocEndSection(TocItem[] items, int idx)
+    {
+        uint start = items[idx].Section;
+        for (int j = idx + 1; j < items.Length; j++)
+        {
+            if (items[j].Section > start) return items[j].Section;
+        }
+        return (uint)Math.Max(_detail.Sections.Length, (int)start + 1);
+    }
+
+    private bool IsTocSectionPast(uint endSection)
+    {
+        if (_detail.Summary.Status == ReadingStatus.Finished) return true;
+        uint reach = Math.Max(_currentSection, _furthestSection);
+        if (reach >= endSection) return true;
+        if (endSection >= (uint)_detail.Sections.Length
+            && Math.Max(_detail.Summary.Progress, _detail.Summary.FurthestProgress) >= 0.985)
+            return true;
+        return false;
+    }
+
     private sealed class TocRowState
     {
         public required uint Section { get; init; }
+        public required uint EndSection { get; init; }
         public required string? Anchor { get; init; }
         public int TocIndex { get; init; } = -1;
         public bool IsCurrent { get; set; }
+        public bool IsPast { get; set; }
     }
 
-    private Button AddTocButton(StackPanel host, string title, ushort depth, uint section, string? anchor, int tocIndex, bool isCur, YYPalette p, YYTintColors tc)
+    private Button AddTocButton(StackPanel host, string title, ushort depth, uint section, uint endSection, string? anchor, int tocIndex, bool isCur, bool isPast, YYPalette p, YYTintColors tc)
     {
-        var rowHost = new Grid();
-        rowHost.Children.Add(L10n.Skip(new TextBlock
+        var rowHost = new Grid { ColumnSpacing = 6 };
+        rowHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rowHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleTb = L10n.Skip(new TextBlock
         {
             Text = title,
             FontSize = 12.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-        }));
+        });
+        Grid.SetColumn(titleTb, 0);
+        rowHost.Children.Add(titleTb);
 
         var btn = new Button
         {
@@ -638,9 +672,9 @@ public sealed partial class ReaderPaneView
             BorderThickness = new Thickness(0),
             UseSystemFocusVisuals = false,
             Content = rowHost,
-            Tag = new TocRowState { Section = section, Anchor = anchor, TocIndex = tocIndex, IsCurrent = isCur },
+            Tag = new TocRowState { Section = section, EndSection = endSection, Anchor = anchor, TocIndex = tocIndex, IsCurrent = isCur, IsPast = isPast },
         };
-        ApplyTocButtonStyle(btn, isCur, p, tc);
+        ApplyTocButtonStyle(btn, isCur, isPast, p, tc);
         btn.Click += async (_, _) =>
         {
             PushHistoryPoint();
@@ -658,23 +692,25 @@ public sealed partial class ReaderPaneView
         return btn;
     }
 
-    private static void ApplyTocButtonStyle(Button btn, bool isCur, YYPalette p, YYTintColors tc)
+    private static void ApplyTocButtonStyle(Button btn, bool isCur, bool isPast, YYPalette p, YYTintColors tc)
     {
         btn.Background = isCur ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent);
         if (btn.Content is not Grid rowHost) return;
 
         Border? bar = null;
         TextBlock? title = null;
+        FrameworkElement? pastMark = null;
         foreach (var child in rowHost.Children)
         {
-            if (child is Border b) bar = b;
+            if (child is Border b && Equals(b.Tag, "curBar")) bar = b;
+            else if (child is FrameworkElement fe && Equals(fe.Tag, "pastMark")) pastMark = fe;
             else if (child is TextBlock t) title = t;
         }
 
         if (title is not null)
         {
             title.FontWeight = isCur ? FontWeights.SemiBold : FontWeights.Normal;
-            title.Foreground = ThemeHelper.Brush(isCur ? tc.Accent : p.T1);
+            title.Foreground = ThemeHelper.Brush(isCur ? tc.Accent : (isPast ? p.T2 : p.T1));
         }
 
         if (isCur)
@@ -683,6 +719,7 @@ public sealed partial class ReaderPaneView
             {
                 bar = new Border
                 {
+                    Tag = "curBar",
                     Width = 3,
                     Height = 14,
                     CornerRadius = new CornerRadius(1.5),
@@ -697,6 +734,23 @@ public sealed partial class ReaderPaneView
         else if (bar is not null)
         {
             rowHost.Children.Remove(bar);
+        }
+
+        if (isPast && !isCur)
+        {
+            if (pastMark is null)
+            {
+                var check = YYIcons.Make("checkmark", 9.5, ThemeHelper.Brush(p.T3));
+                check.Tag = "pastMark";
+                check.VerticalAlignment = VerticalAlignment.Center;
+                check.Opacity = 0.72;
+                Grid.SetColumn(check, 1);
+                rowHost.Children.Add(check);
+            }
+        }
+        else if (pastMark is not null)
+        {
+            rowHost.Children.Remove(pastMark);
         }
     }
 
@@ -742,10 +796,12 @@ public sealed partial class ReaderPaneView
         {
             if (child is not Button btn || btn.Tag is not TocRowState state) continue;
             bool isCur = state.TocIndex >= 0 ? state.TocIndex == activeIdx : state.Section == _currentSection;
-            if (state.IsCurrent != isCur)
+            bool isPast = !isCur && IsTocSectionPast(state.EndSection);
+            if (state.IsCurrent != isCur || state.IsPast != isPast)
             {
                 state.IsCurrent = isCur;
-                ApplyTocButtonStyle(btn, isCur, p, tc);
+                state.IsPast = isPast;
+                ApplyTocButtonStyle(btn, isCur, isPast, p, tc);
             }
             if (isCur && firstCurrent is null) firstCurrent = btn;
         }

@@ -389,7 +389,8 @@ private fun StatusCard(
                         }
                     }
                     Text(
-                        d.lastAt?.let { ago(it, nowMs) } ?: t("暂无阅读记录"),
+                        if (d.thisDevice) sync.lastSynced?.let { ago(it, nowMs) } ?: t("已连接")
+                        else (d.syncedAt ?: d.lastAt)?.let { ago(it, nowMs) } ?: t("尚未同步"),
                         style = YY.font(10f, tnum = true),
                         color = YY.c.t3,
                     )

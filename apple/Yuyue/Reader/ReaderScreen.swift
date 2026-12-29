@@ -1192,7 +1192,7 @@ private struct TocList: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(main.enumerated()), id: \.element.id) { index, c in
                                 if index > 0 { Rectangle().fill(YYColor.line).frame(height: 0.5) }
-                                chapterRow(c, current: current, numberWidth: numberWidth)
+                                chapterRow(c, current: current, chapters: chapters, numberWidth: numberWidth)
                                     .id(c.id)
                             }
                         }
@@ -1258,9 +1258,9 @@ private struct TocList: View {
     }
 
     /// 第几回, the name, the minutes; this one in the accent, its name whole, a line under.
-    private func chapterRow(_ c: TocChapter, current: Int?, numberWidth: CGFloat) -> some View {
+    private func chapterRow(_ c: TocChapter, current: Int?, chapters: [TocChapter], numberWidth: CGFloat) -> some View {
         let now = c.id == current
-        let done = (current ?? -1) > c.id
+        let done = model.isChapterPast(c, currentID: current, in: chapters)
         let t = ChapterTitle(c.title)
         let minutes = model.minutes(of: c)
         let note = now ? String(localized: "还剩 \(max(1, Int((Double(minutes) * (1 - model.within(c))).rounded()))) 分钟") : String(localized: "\(minutes) 分钟")

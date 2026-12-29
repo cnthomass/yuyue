@@ -3,6 +3,7 @@ package app.yuyue.shelf
 import android.graphics.Bitmap
 import android.util.LruCache
 import app.yuyue.design.trackBookHeroBounds
+import app.yuyue.library.effectiveProgress
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -124,7 +125,7 @@ fun ReadingShelf(library: Library, books: List<BookSummary>, open: (BookSummary,
                         playing(b) -> Icons.waveform
                         else -> LineIcons.headset
                     },
-                    b.title, meta(b, isDownloading), b.progress,
+                    b.title, meta(b, isDownloading), b.effectiveProgress,
                     percent = b.percent, listen = { listen(b) }, read = { read(b) },
                 )
             }
@@ -330,7 +331,7 @@ private fun One(book: BookSummary, playing: Boolean, downloading: Boolean, read:
                 Spacer(Modifier.weight(1f))
                 Text(book.percent, fontSize = 12.5.sp, color = YY.c.t3, style = YY.tnum)
             }
-            Rule(book.progress)
+            Rule(book.effectiveProgress)
         }
     }
 }

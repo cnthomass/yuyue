@@ -553,6 +553,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _bookOpening.Start(_library.Prefs.GlobalEinkMode || PaperAppearance.Resolve(_library, _settings).Preset == Paper.Eink);
             await _pager.InitializeAsync();
             if (_disposed) return;
+            _ = LoadFurthestSectionAsync();
             _ = LoadChapterSummariesAsync();
             LoadSection(_currentSection);
             if (transferState is null)
@@ -2007,6 +2008,23 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         UpdateTocProgressHeader(bookFrac, chapTitle);
         UpdateScrolledEdgeScrubberVisibility(bookFrac);
         UpdateReturnPillUI(bookFrac);
+    }
+
+    private async Task LoadFurthestSectionAsync()
+    {
+        try
+        {
+            uint furthest = await Task.Run(() => _library.Core.FurthestSection(_bookId));
+            if (_disposed) return;
+            uint merged = Math.Max(_furthestSection, Math.Max(_currentSection, furthest));
+            if (merged != _furthestSection)
+            {
+                _furthestSection = merged;
+                if (_leftPaneOpen && _leftPaneTab == "toc")
+                    UpdateTocCurrentHighlight();
+            }
+        }
+        catch { }
     }
 
     private string ResolveCurrentChapterTitle()

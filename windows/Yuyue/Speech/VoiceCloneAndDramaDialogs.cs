@@ -1148,13 +1148,10 @@ public static class VoiceCloneAndDramaDialogs
 
                 cardsCol.Children.Add(MakeChoiceCard("headphones", "全书（旁白）", "设为当前语种默认朗读旁白声音", highlight: string.IsNullOrEmpty(forRoleName), () =>
                 {
-                    string targetLang = !string.IsNullOrEmpty(forBookId) &&
-                                        bookLang.StartsWith(lang == "en" ? "en" : "zh", StringComparison.OrdinalIgnoreCase)
+                    string targetLang = !string.IsNullOrEmpty(forBookId) && !string.IsNullOrWhiteSpace(bookLang)
                         ? bookLang
                         : (lang == "en" ? "en" : "zh-Hans");
                     library.Prefs.SetVoiceForLanguage(targetLang, savedCard.Id);
-                    if (lang == "en") library.Prefs.VoiceIdEn = savedCard.Id;
-                    else library.Prefs.VoiceId = savedCard.Id;
                     library.SavePrefs();
                     App.CurrentApp.BroadcastVoiceChanged();
                     dlgRef?.Hide();
@@ -1954,8 +1951,7 @@ public static class VoiceCloneAndDramaDialogs
         catch { }
         library.Prefs.ClonedElevenLabsVoiceIds.Remove(cardId);
         library.Prefs.ClonedUseElevenLabs.Remove(cardId);
-        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceId) == cardId) library.Prefs.VoiceId = "";
-        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceIdEn) == cardId) library.Prefs.VoiceIdEn = "";
+        library.Prefs.ClearVoicesMatching(v => CastScriptWorker.NormalizeVoiceId(v) == cardId);
         library.SavePrefs();
         App.CurrentApp.BroadcastVoiceChanged();
     }

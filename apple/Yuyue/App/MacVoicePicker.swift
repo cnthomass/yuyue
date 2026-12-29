@@ -74,7 +74,7 @@ struct ListeningPage: View {
 
     private var sources: some View {
         let shown = VoiceSource.active()
-        let activeReads: [(VoiceBook, VoiceSource, any Voice)] = VoiceBook.allCases.compactMap { b in
+        let activeReads: [(VoiceBook, VoiceSource, any Voice)] = VoiceBook.displayedReads.compactMap { b in
             b.current.map { (b, VoiceSource.of($0), $0) }
         }
         return VStack(alignment: .leading, spacing: 12) {
@@ -451,8 +451,7 @@ enum VoiceSource: Hashable {
             }
             return ids.count
         case .mac:
-            let ids = Set(SystemVoice.all(for: "zh").map(\.id) + SystemVoice.all(for: "en").map(\.id))
-            return ids.count
+            return SystemVoice.all().count
         case .cloud(let p):
             return p.voiceCount
         }
@@ -467,9 +466,38 @@ enum VoiceSource: Hashable {
     }
 }
 
-/// The two kinds of book a voice is chosen for.
+/// Languages a book voice preference can be configured for.
 enum VoiceBook: String, CaseIterable, Identifiable {
-    case zh, en
+    case zh, en, ja, fr, ko, de, es, it, pt, ru
+
+    static let pinned: [VoiceBook] = [.zh, .en, .ja, .fr]
+    static let extra: [VoiceBook] = [.ko, .de, .es, .it, .pt, .ru]
+    static let enabledExtraKey = "voice.picker.extraLanguages"
+
+    static var enabledExtras: [VoiceBook] {
+        let raw = UserDefaults.standard.stringArray(forKey: enabledExtraKey) ?? []
+        var out = raw.compactMap(VoiceBook.init(rawValue:)).filter { !pinned.contains($0) }
+        for b in extra where !out.contains(b) {
+            if let v = UserDefaults.standard.string(forKey: b.key), !v.isEmpty {
+                out.append(b)
+            }
+        }
+        return out
+    }
+
+    static func enableExtra(_ book: VoiceBook) {
+        guard !pinned.contains(book) else { return }
+        var list = UserDefaults.standard.stringArray(forKey: enabledExtraKey) ?? []
+        if !list.contains(book.rawValue) {
+            list.append(book.rawValue)
+            UserDefaults.standard.set(list, forKey: enabledExtraKey)
+        }
+    }
+
+    /// Pinned languages plus any extra languages that have an explicit saved preference.
+    static var displayedReads: [VoiceBook] {
+        pinned + extra.filter { !(UserDefaults.standard.string(forKey: $0.key) ?? "").isEmpty }
+    }
 
     /// Default tab matching the effective app UI language (respecting any `AppLanguage` override and system preference).
     static var defaultForUI: VoiceBook {
@@ -491,7 +519,20 @@ enum VoiceBook: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var key: String { "player.voice." + rawValue }
-    var title: String { self == .zh ? String(localized: "中文书") : String(localized: "英文书") }
+    var title: String {
+        switch self {
+        case .zh: String(localized: "中文书")
+        case .en: String(localized: "英文书")
+        case .ja: String(localized: "日文书")
+        case .fr: String(localized: "法文书")
+        case .ko: String(localized: "韩文书")
+        case .de: String(localized: "德文书")
+        case .es: String(localized: "西文书")
+        case .it: String(localized: "意文书")
+        case .pt: String(localized: "葡文书")
+        case .ru: String(localized: "俄文书")
+        }
+    }
     var line: String { DailyQuote.shared.current(rawValue).text }
 
     /// The voice reading it: the one chosen, or Kokoro/Live narrator, or keyless online voice, or system fallback.
@@ -513,7 +554,8 @@ enum VoiceBook: String, CaseIterable, Identifiable {
 
     /// Lines to try a voice on, for the “ at the start of the box.
     var quickLines: [(name: String, line: String)] {
-        self == .zh
+        guard self == .zh || self == .en else { return [] }
+        return self == .zh
             ? [(String(localized: "对话"), "“这是谁？”我问。“这是闰土呀，你忘了么？”"),
                (String(localized: "数字"), "第 12 章，1986 年 3 月 4 日，下午 3:40。"), (String(localized: "中英夹杂"), "Hello，今天读到 Chapter 3 了。")]
             : [("Dialogue", "\"Is it you?\" she asked. \"Of course it is,\" he said."), ("Numbers", "Chapter 12, page 304: the year was 1859.")]
@@ -1732,28 +1774,68 @@ struct VoiceSourcePage: View {
     }
 }
 
-/// 中文书 / 英文书.
+/// Language tabs (pinned 中文书 / 英文书 / 日文书 / 法文书 + compact 添加语种 menu for additional languages).
 private struct BookSegments: View {
     let selection: VoiceBook
     let choose: (VoiceBook) -> Void
 
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(VoiceBook.allCases) { b in
-                let on = b == selection
-                Button { choose(b) } label: {
-                    Text(b.title).font(.yy(size: 11.5, weight: on ? .medium : .regular)).foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-                        .padding(.horizontal, 10).frame(height: 22.7)
-                        .background {
-                            if on { RoundedRectangle(cornerRadius: 6).fill(YYColor.card).shadow(color: .black.opacity(0.08), radius: 1, y: 1) }
-                        }
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
+    private var visibleTabs: [VoiceBook] {
+        var tabs = VoiceBook.pinned
+        if !tabs.contains(selection) {
+            tabs.append(selection)
         }
-        .padding(2)
-        .background(YYColor.inset, in: .rect(cornerRadius: 8))
+        return tabs
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 0) {
+                ForEach(visibleTabs) { b in
+                    let on = b == selection
+                    Button { choose(b) } label: {
+                        Text(b.title).font(.yy(size: 11.5, weight: on ? .medium : .regular)).foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                            .padding(.horizontal, 9).frame(height: 22.7)
+                            .background {
+                                if on { RoundedRectangle(cornerRadius: 6).fill(YYColor.card).shadow(color: .black.opacity(0.08), radius: 1, y: 1) }
+                            }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(YYColor.inset, in: .rect(cornerRadius: 8))
+
+            Menu {
+                ForEach(VoiceBook.extra) { b in
+                    Button {
+                        VoiceBook.enableExtra(b)
+                        choose(b)
+                    } label: {
+                        if selection == b {
+                            Label(b.title, systemImage: "checkmark")
+                        } else {
+                            Text(b.title)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.yy(size: 10.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+                    .frame(width: 24, height: 24)
+                    .background(YYColor.inset, in: .rect(cornerRadius: 7))
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .fixedSize()
+            .help(Text("添加语种"))
+            .accessibilityLabel(Text("添加语种"))
+        }
         .fixedSize()
     }
 }
@@ -1776,7 +1858,7 @@ private struct VoiceComposer: View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         HStack(spacing: 8) {
             ReadyLinesToggle(open: $linesOpen, help: Text("换一段示例"))
-            TextField("", text: $draft, prompt: Text(book == .zh ? Self.prompt : "Type a line for them to read")
+            TextField("", text: $draft, prompt: Text(book == .en ? "Type a line for them to read" : Self.prompt)
                 .font(.yy(size: 12)).foregroundStyle(YYColor.t3))
                 .textFieldStyle(.plain)
                 .font(.custom("Songti SC", size: 13))
@@ -1883,7 +1965,7 @@ private struct QuickLines: View {
     private var focus: ListeningFocus { .shared }
 
     var body: some View {
-        let dailyLabel = book == .zh ? String(localized: "每日一言") : "Daily quote"
+        let dailyLabel = book == .en ? "Daily quote" : String(localized: "每日一言")
         let usingDaily = !focus.hasCustomLine(book)
         let daily = DailyQuote.shared.current(book.rawValue)
         ReadyLinesCard(width: 330) {
@@ -1892,7 +1974,9 @@ private struct QuickLines: View {
                 let using = focus.hasCustomLine(book) && focus.line(book) == q.line
                 QuickLine(name: using ? String(localized: "\(q.name) · 正在用") : q.name, line: q.line) { send(q.line) }
             }
-            QuickLine(name: book == .zh ? String(localized: "书里的一句") : "From a book", line: book.bookLine.hint) { fill(book.bookLine.line) }
+            if book == .zh || book == .en {
+                QuickLine(name: book == .zh ? String(localized: "书里的一句") : "From a book", line: book.bookLine.hint) { fill(book.bookLine.line) }
+            }
         }
     }
 }

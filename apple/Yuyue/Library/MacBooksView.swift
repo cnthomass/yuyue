@@ -179,7 +179,7 @@ struct MacBooksView: View {
             ShelfStatusTag(
                 status: book.status,
                 text: library.shelfNote(book),
-                progress: book.progress,
+                progress: book.displayedProgress,
                 tint: tint,
                 fontSize: 11
             )
@@ -189,9 +189,9 @@ struct MacBooksView: View {
                     open(book, nil)
                 } label: {
                     if book.format == .audio {
-                        Text(book.progress > 0 && book.status != .finished ? String(localized: "接着听") : String(localized: "开始听"))
+                        Text(book.displayedProgress > 0 && book.status != .finished ? String(localized: "接着听") : String(localized: "开始听"))
                     } else {
-                        Text(book.progress > 0 && book.status != .finished ? String(localized: "接着读") : String(localized: "翻开"))
+                        Text(book.displayedProgress > 0 && book.status != .finished ? String(localized: "接着读") : String(localized: "翻开"))
                     }
                 }
                 .buttonStyle(YYButtonStyle(kind: .card, size: .small, height: 22))

@@ -161,6 +161,7 @@ class ConformanceTest {
                     "assert_progress" -> {
                         val core = cores.getValue(step["device"] as String)
                         val bookId = vars.getValue(step["book"] as String)
+                        (step["furthest_section"] as? Number)?.let { assertEquals(ctx, it.toInt().toUInt(), core.furthestSection(bookId)) }
                         val got = if (step["kind"] == "own") core.progress(bookId) else core.latestProgress(bookId)
                         if (step["present"] as Boolean) assertNotNull(ctx, got) else assertNull(ctx, got)
                         if (got != null) {

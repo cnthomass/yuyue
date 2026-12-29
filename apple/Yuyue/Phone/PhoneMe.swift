@@ -179,7 +179,9 @@ struct PhoneMe: View {
             }
             link(String(localized: "书伴"), "text.bubble", companionDetail) { PhoneCompanionSettings() }
             link(String(localized: "工具"), "square.grid.2x2", nil) { PhoneTools(library: library) }
-            link(String(localized: "同步"), "icloud", syncDetail) { PhoneSync(library: library) }
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                link(String(localized: "同步"), "icloud", syncDetail) { PhoneSync(library: library) }
+            }
             link(String(localized: "笔记导出"), "square.and.arrow.up", exportDetail) { PhoneNoteExport() }
         }
     }

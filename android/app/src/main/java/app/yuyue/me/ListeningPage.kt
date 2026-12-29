@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -209,28 +210,69 @@ private fun sourceOf(v: BookVoice): String = when (v) {
     else -> NEURAL
 }
 
-/** The two kinds of book a voice is chosen for. */
+/** Book languages with independent narrator preferences. */
 private enum class VoiceBook(val tag: String) {
-    ZH("zh"), EN("en");
+    ZH("zh"),
+    EN("en"),
+    JA("ja"),
+    FR("fr"),
+    KO("ko"),
+    DE("de"),
+    ES("es"),
+    IT("it"),
+    PT("pt"),
+    RU("ru");
 
-    val title: String get() = if (this == ZH) t("中文书") else t("英文书")
+    val title: String get() = when (this) {
+        ZH -> t("中文书")
+        EN -> t("英文书")
+        JA -> t("日文书")
+        FR -> t("法文书")
+        KO -> t("韩文书")
+        DE -> t("德文书")
+        ES -> t("西班牙文书")
+        IT -> t("意大利文书")
+        PT -> t("葡萄牙文书")
+        RU -> t("俄文书")
+    }
     val key: String get() = "player.voice.$tag"
     val line: String get() = DailyQuote.current(tag).text
 
     /** Lines to try a voice on, under “ at the start of the box. */
     val quickLines: List<Pair<String, String>>
-        get() = if (this == ZH) listOf(
-            t("对话") to "“这是谁？”我问。“这是闰土呀，你忘了么？”",
-            t("数字") to "第 12 章，1986 年 3 月 4 日，下午 3:40。",
-            t("中英夹杂") to "Hello，今天读到 Chapter 3 了。",
-        )
-        else listOf(
-            "Dialogue" to "\"Is it you?\" she asked. \"Of course it is,\" he said.",
-            "Numbers" to "Chapter 12, page 304: the year was 1859.",
-        )
+        get() = when (this) {
+            ZH -> listOf(
+                t("对话") to "“这是谁？”我问。“这是闰土呀，你忘了么？”", // copy-check: ignore
+                t("数字") to "第 12 章，1986 年 3 月 4 日，下午 3:40。",
+                t("中英夹杂") to "Hello，今天读到 Chapter 3 了。",
+            )
+            EN -> listOf(
+                "Dialogue" to "\"Is it you?\" she asked. \"Of course it is,\" he said.",
+                "Numbers" to "Chapter 12, page 304: the year was 1859.",
+            )
+            else -> emptyList()
+        }
 
     companion object {
+        const val EXTRA_LANGS_KEY = "player.voice.extraLangs"
+        val defaultBooks = listOf(ZH, EN, JA, FR)
+
         fun defaultForUi(): VoiceBook = if (L10n.chinese) ZH else EN
+
+        fun visibleBooks(extraRaw: String): List<VoiceBook> {
+            val extraTags = extraRaw.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+            return entries.filter { b ->
+                b in defaultBooks || b.tag in extraTags || (Prefs.isReady && Prefs.string(b.key).isNotEmpty())
+            }
+        }
+
+        fun addExtraLanguage(book: VoiceBook) {
+            if (book in defaultBooks) return
+            val existing = Prefs.string(EXTRA_LANGS_KEY).split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet()
+            if (existing.add(book.tag)) {
+                Prefs.set(EXTRA_LANGS_KEY, existing.sorted().joinToString(","))
+            }
+        }
     }
 }
 
@@ -425,6 +467,9 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
     var rate by rememberPref(Player.RATE_KEY, 1f)
     val zh by rememberPref(VoiceBook.ZH.key, "")
     val en by rememberPref(VoiceBook.EN.key, "")
+    val ja by rememberPref(VoiceBook.JA.key, "")
+    val fr by rememberPref(VoiceBook.FR.key, "")
+    val extraLangs by rememberPref(VoiceBook.EXTRA_LANGS_KEY, "")
     var adding by remember { mutableStateOf(false) }
     var highlightOpen by remember { mutableStateOf(false) }
     var highlightTick by remember { mutableIntStateOf(0) }
@@ -444,7 +489,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(zh, en, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(zh, en, ja, fr, extraLangs, resumeTick, kokoroState::class, neuTtsState::class) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val system = SystemVoice.Engine.voices()
@@ -457,7 +502,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 system.forEach { put(it.id, it.name) }
                 cloned.forEach { put(it.id, it.name) }
             }
-            val readingMap = VoiceBook.entries.mapNotNull { b ->
+            val readingMap = VoiceBook.visibleBooks(extraLangs).mapNotNull { b ->
                 val id = Prefs.string(b.key)
                 val v = (if (id.isNotEmpty()) Voices.find(id)?.takeIf { it.speaks(b.tag) } else null) ?: Voices.best(b.tag)
                 v?.let { b to it }
@@ -470,7 +515,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         SettingsLog.voiceNames += loaded.second
         reading = loaded.third
     }
-    val activeIds = remember(resumeTick, zh, en, neuTtsState::class) {
+    val activeIds = remember(resumeTick, zh, en, ja, fr, neuTtsState::class) {
         val offline = if (app.yuyue.speech.NeuTtsModel.deviceUnsupported) listOf(NEURAL) else listOf(NEUTTS, NEURAL)
         offline + CloudVoice.Provider.entries.filter { it.isSetUp }.map { it.key } + listOf(SYSTEM)
     }
@@ -830,9 +875,12 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     }
     Box(Modifier.fillMaxSize().background(YY.c.bg)) {
         Column(Modifier.fillMaxSize().padding(horizontal = YY.s(16))) {
-            Row(Modifier.padding(top = YY.s(4), bottom = YY.s(8)), verticalAlignment = Alignment.CenterVertically) {
-                BookSegments(book) { focus.selectBook(it); focus.listening = null; focus.stop() }
-                Spacer(Modifier.weight(1f))
+            Row(
+                Modifier.fillMaxWidth().padding(top = YY.s(4), bottom = YY.s(8)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+            ) {
+                BookSegments(book, Modifier.weight(1f)) { focus.selectBook(it); focus.listening = null; focus.stop() }
                 if (id == NEURAL) {
                     Text(
                         t("克隆声音"),
@@ -843,8 +891,6 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                             .clickable { focus.stop(); pickerOpen = true }
                             .padding(horizontal = YY.s(6), vertical = YY.s(2)),
                     )
-                } else {
-                    Text(t("点击试听，满意后点击「选择」"), style = YY.font(10f), color = YY.c.t3, maxLines = 1)
                 }
             }
             if (id == NEUTTS) {
@@ -1272,15 +1318,74 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     }
 }
 
-/** 中文书 / 英文书: a small track, the chosen one lifted on white. */
+/** Horizontally scrollable book-language tabs with an `添加语种` picker so narrow screens never overflow. */
 @Composable
-private fun BookSegments(selection: VoiceBook, choose: (VoiceBook) -> Unit) {
-    Row(Modifier.background(YY.c.inset, RoundedCornerShape(8.dp)).padding(2.dp)) {
-        for (b in VoiceBook.entries) {
-            val on = b == selection
-            Text(b.title, style = YY.font(11f, if (on) FontWeight.Medium else FontWeight.Normal), color = if (on) YY.c.t1 else YY.c.t2,
-                modifier = Modifier.then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(6.dp)).background(YY.c.card, RoundedCornerShape(6.dp)) else Modifier)
-                    .clickable { choose(b) }.padding(horizontal = YY.s(10), vertical = YY.s(4)))
+private fun BookSegments(selection: VoiceBook, modifier: Modifier = Modifier, choose: (VoiceBook) -> Unit) {
+    val extraRaw by rememberPref(VoiceBook.EXTRA_LANGS_KEY, "")
+    val shown = remember(extraRaw, selection) {
+        val base = VoiceBook.visibleBooks(extraRaw)
+        if (selection in base) base else (base + selection).sortedBy { it.ordinal }
+    }
+    val remaining = remember(shown) { VoiceBook.entries.filter { it !in shown } }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+    ) {
+        Row(
+            Modifier
+                .weight(1f, fill = false)
+                .horizontalScroll(rememberScrollState())
+                .background(YY.c.inset, RoundedCornerShape(8.dp))
+                .padding(2.dp),
+        ) {
+            for (b in shown) {
+                val on = b == selection
+                Text(
+                    b.title,
+                    style = YY.font(11f, if (on) FontWeight.Medium else FontWeight.Normal),
+                    color = if (on) YY.c.t1 else YY.c.t2,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(6.dp)).background(YY.c.card, RoundedCornerShape(6.dp)) else Modifier)
+                        .clickable { choose(b) }
+                        .padding(horizontal = YY.s(9), vertical = YY.s(4)),
+                )
+            }
+        }
+        if (remaining.isNotEmpty()) {
+            Box {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(YY.c.inset)
+                        .clickable { menuOpen = true }
+                        .padding(horizontal = YY.s(8), vertical = YY.s(5)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(3)),
+                ) {
+                    Icon(Icons.add, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(11)))
+                    Text(t("添加语种"), style = YY.font(10.5f, FontWeight.Medium), color = YY.c.t2, maxLines = 1)
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = YY.c.card,
+                ) {
+                    for (lang in remaining) {
+                        DropdownMenuItem(
+                            text = { Text(lang.title, style = YY.font(11.5f), color = YY.c.t1) },
+                            onClick = {
+                                menuOpen = false
+                                VoiceBook.addExtraLanguage(lang)
+                                choose(lang)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1595,7 +1700,7 @@ private fun Composer(book: VoiceBook, draft: String, change: (String) -> Unit, l
             }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draft.isEmpty()) Text(if (book == VoiceBook.ZH) t("输入任意文字进行试听对比") else "Type a line for them to read", style = YY.font(11f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (draft.isEmpty()) Text(t("输入任意文字进行试听对比"), style = YY.font(11f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(draft, change, singleLine = true, textStyle = YY.font(12f).copy(color = YY.c.t1, fontFamily = FontFamily.Serif),
                 cursorBrush = SolidColor(YY.tint.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send(draft) }), modifier = Modifier.fillMaxWidth())
@@ -1612,7 +1717,7 @@ private fun Composer(book: VoiceBook, draft: String, change: (String) -> Unit, l
 /** The ready lines, over the box: one sends it; 书里的一句 puts one in the box to change. */
 @Composable
 private fun QuickLines(book: VoiceBook, modifier: Modifier, useDaily: () -> Unit, send: (String) -> Unit, fill: (String) -> Unit) {
-    val dailyLabel = if (book == VoiceBook.ZH) t("每日一言") else "Daily quote"
+    val dailyLabel = t("每日一言")
     val usingDaily = !ListeningFocus.hasCustomLine(book)
     val daily = DailyQuote.current(book.tag)
     Column(
@@ -1624,7 +1729,7 @@ private fun QuickLines(book: VoiceBook, modifier: Modifier, useDaily: () -> Unit
             val using = ListeningFocus.hasCustomLine(book) && ListeningFocus.line(book) == line
             QuickLine(if (using) t("%@ · 正在用", name) else name, line) { send(line) }
         }
-        QuickLine(if (book == VoiceBook.ZH) t("书里的一句") else "From a book", if (book == VoiceBook.ZH) t("从《故乡》里随手取一句") else "A line from Pride and Prejudice") {
+        if (book == VoiceBook.ZH || book == VoiceBook.EN) QuickLine(if (book == VoiceBook.ZH) t("书里的一句") else "From a book", if (book == VoiceBook.ZH) t("从《故乡》里随手取一句") else "A line from Pride and Prejudice") {
             fill(if (book == VoiceBook.ZH) "时候既然是深冬；渐近故乡时，天气又阴晦了。" else "It is a truth universally acknowledged.")
         }
     }
@@ -1799,12 +1904,21 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         } else {
             var removing by remember { mutableStateOf(false) }
             var fishTick by remember { mutableIntStateOf(0) }
-            val inUse = listOf("zh", "en").any { Prefs.string("player.voice.$it").startsWith("cloud.${p.key}.") }
+            val prefix = "cloud.${p.key}."
+            val inUse = remember(p, fishTick) {
+                Prefs.shared.all.entries.any { (k, v) ->
+                    (k.startsWith("player.voice.") || k.startsWith("player.bookVoice.")) &&
+                        (v as? String)?.startsWith(prefix) == true
+                }
+            }
             PanelHeader(p.title, if (inUse) t("当前使用") else p.blurb, if (inUse) YY.c.ok else YY.c.t3) { SourceTile(p.key, 34f) }
             KeyCard(p, connected = true) { fishTick++ }
             if (!p.isLocal && !p.isFreeOnline) YYNote(t("粘贴后自动验证，有效才会替换。"))
             if (CloudVoice.isFishProvider(p)) {
                 FishCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
+            } else if (p.isLocal) {
+                LocalCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
+                LocalAdvancedParamsCard(p) { fishTick++ }
             }
             DestructiveCard(if (p.isFreeOnline) t("隐藏 %@", p.title) else t("断开 %@", p.title)) { removing = true }
             if (removing) AlertDialog(
@@ -1822,12 +1936,21 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                         Prefs.set(p.urlName, null)
                         Prefs.set(p.modelName, null)
                         Prefs.set(p.enabledName, false)
+                        CloudVoice.clearLocalAdvancedParams(p)
                         if (p.isFreeOnline) Prefs.set(p.dismissedName, true)
                         if (p == CloudVoice.Provider.Volcengine) Prefs.set(CloudVoice.Provider.VOLC_APP_ID, null)
                         if (p == CloudVoice.Provider.Local) Prefs.set("tts.local.title", null)
-                        for (lang in listOf("zh", "en", "yue")) {
-                            if (Player.savedVoiceId(lang).startsWith("cloud.${p.key}.")) {
+                        val voiceKeys = Prefs.shared.all.keys.filter { it.startsWith("player.voice.") && it != VoiceBook.EXTRA_LANGS_KEY }
+                        for (k in voiceKeys) {
+                            val lang = k.removePrefix("player.voice.")
+                            if (Player.savedVoiceId(lang).startsWith(prefix)) {
                                 Player.saveVoicePreference(lang, "")
+                            }
+                        }
+                        val bookOverrideKeys = Prefs.shared.all.keys.filter { it.startsWith("player.bookVoice.") }
+                        for (k in bookOverrideKeys) {
+                            if (Prefs.string(k).startsWith(prefix)) {
+                                Prefs.set(k, null)
                             }
                         }
                         removing = false

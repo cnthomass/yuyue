@@ -25,8 +25,8 @@ enum BookAction: CaseIterable {
 
     func title(for book: BookSummary) -> String {
         return switch self {
-        case .resume where book.format == .audio: book.progress > 0 ? String(localized: "接着听") : String(localized: "开始听")
-        case .resume: book.progress > 0 ? String(localized: "接着读") : String(localized: "开始读")
+        case .resume where book.format == .audio: book.displayedProgress > 0 ? String(localized: "接着听") : String(localized: "开始听")
+        case .resume: book.displayedProgress > 0 ? String(localized: "接着读") : String(localized: "开始读")
         case .listenFromStart: String(localized: "从头听")
         case .audiobook: String(localized: "有声书…")
         case .toggleFinished where book.format == .audio: book.status == .finished ? String(localized: "标为没听完") : String(localized: "标为听完")
@@ -169,7 +169,7 @@ struct BookMenuCard: View {
             } else {
                 HStack(spacing: 8) {
                     // Not started: no line, only 还没读.
-                    if book.progress > 0 { ProgressLine(value: book.progress, height: 2.5) }
+                    if book.displayedProgress > 0 { ProgressLine(value: book.displayedProgress, height: 2.5) }
                     Text(book.remaining)
                         .font(.yy(size: 10.5))
                         .foregroundStyle(YYColor.t2)

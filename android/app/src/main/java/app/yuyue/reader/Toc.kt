@@ -432,7 +432,12 @@ private fun BoilerplateRow(c: TocChapter, current: Int?, go: () -> Unit) {
 @Composable
 private fun ChapterRow(model: ReaderModel, c: TocChapter, current: Int?, numberWidth: Float, go: () -> Unit) {
     val now = c.id == current
-    val done = (current ?: -1) > c.id
+    val reachedSection = maxOf(model.section, model.furthestSection)
+    val done = !now && (
+        model.detail?.summary?.status == uniffi.yuyue_core.ReadingStatus.FINISHED ||
+            (current ?: -1) > c.id ||
+            c.sections.last < reachedSection
+    )
     val title = ChapterTitle(c.title)
     val accent = YY.tint.accent
     val minutes = model.minutes(c)

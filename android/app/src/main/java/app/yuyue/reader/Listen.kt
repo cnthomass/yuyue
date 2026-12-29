@@ -279,7 +279,19 @@ private fun VoiceRow(
     }
 }
 
-private fun sample(language: String) = if (language.lowercase().startsWith("zh")) "你好，我来给你读这本书。" else "Hello, I'll read this book to you."
+private fun sample(language: String): String = when (Player.canonicalLanguage(language)) {
+    "zh" -> "你好，我来给你读这本书。"
+    "yue" -> "你好，我嚟同你读呢本书。"
+    "ja" -> "こんにちは、この本を朗読します。"
+    "fr" -> "Bonjour, je vais vous lire ce livre."
+    "ko" -> "안녕하세요, 이 책을 읽어 드릴게요."
+    "de" -> "Hallo, ich lese dir dieses Buch vor."
+    "es" -> "Hola, te leeré este libro."
+    "it" -> "Ciao, ti leggerò questo libro."
+    "pt" -> "Olá, vou ler este livro para você."
+    "ru" -> "Привет, я прочитаю тебе эту книгу."
+    else -> "Hello, I'll read this book to you."
+}
 
 private val rates = listOf(0.8f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f)
 

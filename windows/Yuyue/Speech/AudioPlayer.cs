@@ -1573,7 +1573,8 @@ public sealed class AudioPlayer : IDisposable
                 _voiceDisplayName = $"{kNarrator.Name} · Kokoro 离线";
             }
         }
-        else if (string.IsNullOrWhiteSpace(raw) && _library?.CloudVoices.IsConfigured(CloudTtsProvider.Free) == true)
+        else if (string.IsNullOrWhiteSpace(raw) && DevicePrefs.VoiceLanguage(_language) is "zh" or "en"
+            && _library?.CloudVoices.IsConfigured(CloudTtsProvider.Free) == true)
         {
             bool isEn = _language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
             bool preferUk = isEn && (_language.StartsWith("en-GB", StringComparison.OrdinalIgnoreCase) || _library.Prefs.ForeignAccent == "uk");

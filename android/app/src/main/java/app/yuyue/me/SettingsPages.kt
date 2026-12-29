@@ -1212,6 +1212,14 @@ object SettingsLog {
         Player.RATE_KEY to Watched({ t("语速") }, MePage.Listening, 1f, look = "mono") { "%.1f×".format((it as? Float)?.takeIf { r -> r > 0 } ?: 1f) },
         "player.voice.zh" to Watched({ t("中文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
         "player.voice.en" to Watched({ t("英文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.ja" to Watched({ t("日文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.fr" to Watched({ t("法文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.ko" to Watched({ t("韩文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.de" to Watched({ t("德文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.es" to Watched({ t("西班牙文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.it" to Watched({ t("意大利文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.pt" to Watched({ t("葡萄牙文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
+        "player.voice.ru" to Watched({ t("俄文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
         ForeignPrefs.SPEAK to Watched({ t("查词时自动发音") }, MePage.Foreign, true),
         ForeignPrefs.VOICE to Watched({ t("查词发音音色") }, MePage.Foreign, "", look = "voice") { v ->
             val id = v as? String ?: ""

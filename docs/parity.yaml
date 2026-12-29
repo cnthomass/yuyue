@@ -439,25 +439,33 @@ features:
           - windows:Yuyue.Tests/WaveDParityTests.cs::WifiTransfer_KeepsCleanFilenameAndValidatesChunkOffsets
 
   - id: reading.progress_persistence
-    title: 进度保存与重开恢复
+    title: 进度保存、重开恢复与回翻时保留已读章节
     owner_layer: core+native
     testing_ref: 一.10
     platforms:
       mac:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::shared conformance scenarios pass through Swift UniFFI bindings
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       ios:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::shared conformance scenarios pass through Swift UniFFI bindings
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       android:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::sharedConformanceScenariosPass
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       windows:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - windows:Yuyue.Tests/ConformanceTests.cs::SharedConformanceScenario_Passes
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
 
   - id: reading.book_page_count

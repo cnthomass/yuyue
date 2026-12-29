@@ -162,59 +162,61 @@ struct PhoneSync: View {
     /// How it went and when, 立即同步, then every device and how long since it synced.
     /// Red when it failed; for WebDAV a tap goes to the connection check.
     private var statusCard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: YYUI.s(10)) {
-                statusIcon
-                VStack(alignment: .leading, spacing: YYUI.s(2)) {
-                    Text(headline).font(YYUI.font(14, .bold)).foregroundStyle(failed ? YYColor.danger : YYColor.t1)
-                    Text(subline).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                if sync.isOn {
-                    if failed, sync.method == .webdav {
-                        NavigationLink { PhoneWebDAV(sync: sync, checkNow: true) } label: { Text("立即检查") }
-                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-                    } else if failed, sync.method == .s3 {
-                        NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("立即检查") }
-                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-                    } else if failed, sync.method == .googleDrive, sync.needsReauth {
-                        Button("重新登录") { pick(.googleDrive) }
-                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-                            .disabled(signingIn)
-                    } else if failed, sync.method == .oneDrive, sync.needsReauth {
-                        Button("重新登录") { pick(.oneDrive) }
-                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-                            .disabled(signingIn)
-                    } else {
-                        Button("立即同步") { sync.now(force: true) }
-                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-                            .disabled(sync.state == .syncing)
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            VStack(spacing: 0) {
+                HStack(spacing: YYUI.s(10)) {
+                    statusIcon
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text(headline).font(YYUI.font(14, .bold)).foregroundStyle(failed ? YYColor.danger : YYColor.t1)
+                        Text(subline).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(2)
                     }
-                }
-            }
-            if !sync.devices.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(sync.devices, id: \.id) { d in
-                        Rectangle().fill(YYColor.line).frame(height: 0.5)
-                        HStack(spacing: YYUI.s(9)) {
-                            Image(systemName: Sync.deviceSymbol(d.platform)).font(YYUI.font(12)).foregroundStyle(YYColor.t2).frame(width: YYUI.s(14))
-                            let name = d.name.isEmpty ? String(localized: "设备") : d.name
-                            let label = d.thisDevice ? (d.name.isEmpty || d.name == Library.platformWord ? String(localized: "这台 \(Library.platformWord)") : String(localized: "\(d.name) · 本机")) : name
-                            Text(label)
-                                .font(YYUI.font(11)).foregroundStyle(YYColor.t1).lineLimit(1)
-                            Spacer(minLength: YYUI.s(8))
-                            Text(detail(of: d)).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if sync.isOn {
+                        if failed, sync.method == .webdav {
+                            NavigationLink { PhoneWebDAV(sync: sync, checkNow: true) } label: { Text("立即检查") }
+                                .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                        } else if failed, sync.method == .s3 {
+                            NavigationLink { PhoneS3(sync: sync, checkNow: true) } label: { Text("立即检查") }
+                                .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                        } else if failed, sync.method == .googleDrive, sync.needsReauth {
+                            Button("重新登录") { pick(.googleDrive) }
+                                .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                                .disabled(signingIn)
+                        } else if failed, sync.method == .oneDrive, sync.needsReauth {
+                            Button("重新登录") { pick(.oneDrive) }
+                                .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                                .disabled(signingIn)
+                        } else {
+                            Button("立即同步") { sync.now(force: true) }
+                                .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                                .disabled(sync.state == .syncing)
                         }
-                        .frame(height: YYUI.s(34))
                     }
                 }
-                .padding(.top, YYUI.s(12))
+                if !sync.devices.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(sync.devices, id: \.id) { d in
+                            Rectangle().fill(YYColor.line).frame(height: 0.5)
+                            HStack(spacing: YYUI.s(9)) {
+                                Image(systemName: Sync.deviceSymbol(d.platform)).font(YYUI.font(12)).foregroundStyle(YYColor.t2).frame(width: YYUI.s(14))
+                                let name = d.name.isEmpty ? String(localized: "设备") : d.name
+                                let label = d.thisDevice ? (d.name.isEmpty || d.name == Library.platformWord ? String(localized: "这台 \(Library.platformWord)") : String(localized: "\(d.name) · 本机")) : name
+                                Text(label)
+                                    .font(YYUI.font(11)).foregroundStyle(YYColor.t1).lineLimit(1)
+                                Spacer(minLength: YYUI.s(8))
+                                Text(detail(of: d)).font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3).lineLimit(1)
+                            }
+                            .frame(height: YYUI.s(34))
+                        }
+                    }
+                    .padding(.top, YYUI.s(12))
+                }
             }
+            .padding(.top, YYUI.s(14))
+            .padding(.bottom, YYUI.s(sync.devices.isEmpty ? 14 : 2))
+            .padding(.horizontal, YYUI.s(14))
+            .yyCard()
         }
-        .padding(.top, YYUI.s(14))
-        .padding(.bottom, YYUI.s(sync.devices.isEmpty ? 14 : 2))
-        .padding(.horizontal, YYUI.s(14))
-        .yyCard()
     }
 
     private var failed: Bool {
@@ -355,9 +357,12 @@ struct PhoneSync: View {
     }
 
     private func detail(of d: DeviceInfo) -> String {
-        if d.thisDevice { return String(localized: "刚刚") }
-        guard let at = d.lastAt else { return String(localized: "尚未同步") }
-        return Sync.ago(Date(timeIntervalSince1970: Double(at) / 1000))
+        if d.thisDevice { return sync.lastSynced.map(Sync.ago) ?? String(localized: "已连接") }
+        guard let at = d.syncedAt ?? d.lastAt else { return String(localized: "尚未同步") }
+        let when = Sync.ago(Date(timeIntervalSince1970: Double(at) / 1000))
+        guard let book = library.books.first(where: { $0.id == d.lastBook }) else { return when }
+        let percent = d.lastFraction.map { " \(Int(($0 * 100).rounded()))%" } ?? ""
+        return "\(when) · \(book.title)\(percent)"
     }
 }
 

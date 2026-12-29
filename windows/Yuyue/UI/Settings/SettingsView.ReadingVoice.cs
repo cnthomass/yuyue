@@ -709,7 +709,7 @@ public sealed partial class SettingsView
         PageBodyStack.Children.Add(new FluentSettingsCard("查词自动发音", "点击单词查词时自动朗读一遍标准读音", "wave", speakLookupSw, dark: dark));
 
         // 查词发音音色（跟随朗读设置 / 系统自带语音 / 指定音色，带试听）
-        var enFollowInfo = ResolveBookVoiceDisplay(_library.Prefs.VoiceIdEn, isEnglish: true);
+        var enFollowInfo = ResolveBookVoiceDisplay(_library.Prefs.GetVoiceForLanguage("en"), isEnglish: true, language: "en");
         string foreignVoicePref = (_library.Prefs.ForeignVoiceId ?? "").Trim();
         var foreignVoiceMode = AudioPlayer.ClassifyForeignWordVoicePref(foreignVoicePref);
         string foreignVoiceDesc = foreignVoiceMode switch
@@ -1851,7 +1851,7 @@ public sealed partial class SettingsView
     private string? _settingsPreviewingLang;
     private int _settingsPreviewSeq;
 
-    private (string DisplayLabel, string? BrandId, string FallbackIcon, string EffectiveVoiceId, string? ActiveSourceKey) ResolveBookVoiceDisplay(string? prefVoiceId, bool isEnglish)
+    private (string DisplayLabel, string? BrandId, string FallbackIcon, string EffectiveVoiceId, string? ActiveSourceKey) ResolveBookVoiceDisplay(string? prefVoiceId, bool isEnglish, string? language = null)
     {
         string raw = (prefVoiceId ?? "").Trim();
         string norm = CastScriptWorker.NormalizeVoiceId(raw) ?? raw;
@@ -1880,29 +1880,59 @@ public sealed partial class SettingsView
         }
 
         // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: NeuTTS -> Kokoro -> Free -> Edge -> System
-        string lang = isEnglish ? "en" : "zh-Hans";
+        string lang = language ?? (isEnglish ? "en" : "zh-Hans");
+        string normalizedLang = DevicePrefs.VoiceLanguage(lang);
+        bool isEnLang = normalizedLang == "en";
         if (_library.NeuTts.IsReadyToSpeak && _library.NeuTts.DefaultNarrator(lang) is { } nDef)
             return ($"{L10n.T("自动")} · {nDef.Name}（NeuTTS 离线）", null, "wave", nDef.Id, "neutts");
         if (_library.Kokoro.IsInstalled && _library.Kokoro.DefaultNarrator(lang) is { } kDef)
             return ($"{L10n.T("自动")} · {kDef.Name}（Kokoro 离线）", null, "wave", kDef.Id, "kokoro");
-        if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Free))
+        if (normalizedLang is "zh" or "en")
         {
-            bool preferUk = isEnglish && string.Equals(_library.Prefs.ForeignAccent, "uk", StringComparison.OrdinalIgnoreCase);
-            string freeId = isEnglish ? (preferUk ? "en_uk" : "en_us") : "zh_baidu";
-            string defFree = $"cloud.free.{freeId}";
-            string fullName = CloudVoiceService.FreeBuiltinVoices
-                .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
-            string defName = !string.IsNullOrEmpty(fullName) ? fullName.Split(" · ")[0] : freeId;
-            return ($"{L10n.T("自动")} · {defName}（{L10n.T("百度在线语音")}）", null, "wave", defFree, "cloud.free");
-        }
-        if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Edge))
-        {
-            string defEdge = isEnglish ? "cloud.edge.en-US-JennyNeural" : "cloud.edge.zh-CN-XiaoxiaoNeural";
-            string defName = isEnglish ? "Jenny (US Natural)" : "晓晓 · 温暖自然女声";
-            return ($"{L10n.T("自动")} · {defName}（{L10n.T("微软 Edge")}）", "edge", "cloud", defEdge, "cloud.edge");
+            if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Free))
+            {
+                bool preferUk = isEnLang && string.Equals(_library.Prefs.ForeignAccent, "uk", StringComparison.OrdinalIgnoreCase);
+                string freeId = isEnLang ? (preferUk ? "en_uk" : "en_us") : "zh_baidu";
+                string defFree = $"cloud.free.{freeId}";
+                string fullName = CloudVoiceService.FreeBuiltinVoices
+                    .FirstOrDefault(v => string.Equals(v.Id, freeId, StringComparison.OrdinalIgnoreCase)).Name;
+                string defName = !string.IsNullOrEmpty(fullName) ? fullName.Split(" · ")[0] : freeId;
+                return ($"{L10n.T("自动")} · {defName}（{L10n.T("百度在线语音")}）", null, "wave", defFree, "cloud.free");
+            }
+            if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Edge))
+            {
+                string defEdge = isEnLang ? "cloud.edge.en-US-AvaMultilingualNeural" : "cloud.edge.zh-CN-XiaoxiaoNeural";
+                string defName = isEnLang ? "Ava · Natural Multilingual" : "晓晓 · 温暖自然女声";
+                return ($"{L10n.T("自动")} · {defName}（{L10n.T("微软 Edge")}）", "edge", "cloud", defEdge, "cloud.edge");
+            }
         }
         return ($"{L10n.T("自动")} · {L10n.T("系统语音")}", null, "headphones", "", "system");
     }
+
+    private static string VoiceBookCardTitle(string langCode) => langCode switch
+    {
+        "zh" => "中文书",
+        "en" => "英文书",
+        "ja" => "日文书",
+        "fr" => "法文书",
+        "ko" => "韩文书",
+        "de" => "德文书",
+        "es" => "西班牙文书",
+        "it" => "意大利文书",
+        "pt" => "葡萄牙文书",
+        "ru" => "俄文书",
+        _ => langCode.ToUpperInvariant(),
+    };
+
+    private static readonly (string Code, string Title)[] OptionalVoiceLanguages =
+    [
+        ("ko", "韩文书"),
+        ("de", "德文书"),
+        ("es", "西班牙文书"),
+        ("it", "意大利文书"),
+        ("pt", "葡萄牙文书"),
+        ("ru", "俄文书"),
+    ];
 
     private void BuildListeningPage(bool dark)
     {
@@ -1910,19 +1940,83 @@ public sealed partial class SettingsView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
         // 1. Default Book Voices & Speech Rate
-        PageBodyStack.Children.Add(MakeSectionHeader("默认声音与语速", dark, first: true));
+        var defaultLangCodes = new List<string> { "zh", "en", "ja", "fr" };
+        if (_library.Prefs.ExtraVoiceLanguages is { Count: > 0 })
+        {
+            foreach (string extra in _library.Prefs.ExtraVoiceLanguages)
+            {
+                string norm = DevicePrefs.VoiceLanguage(extra);
+                if (!defaultLangCodes.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                    defaultLangCodes.Add(norm);
+            }
+        }
+        if (_library.Prefs.VoiceIdsByLanguage is { Count: > 0 })
+        {
+            foreach (var kv in _library.Prefs.VoiceIdsByLanguage)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Value)) continue;
+                string norm = DevicePrefs.VoiceLanguage(kv.Key);
+                if (!defaultLangCodes.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                    defaultLangCodes.Add(norm);
+            }
+        }
 
-        var zhInfo = ResolveBookVoiceDisplay(_library.Prefs.VoiceId, isEnglish: false);
-        var enInfo = ResolveBookVoiceDisplay(_library.Prefs.VoiceIdEn, isEnglish: true);
+        var langSectionHead = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+        langSectionHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        langSectionHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        langSectionHead.Children.Add(MakeSectionHeader("默认声音与语速", dark, first: true));
+
+        var remainingLangs = OptionalVoiceLanguages
+            .Where(x => !defaultLangCodes.Contains(x.Code, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+        if (remainingLangs.Length > 0)
+        {
+            var addLangMenu = new MenuFlyout();
+            foreach (var (code, label) in remainingLangs)
+            {
+                string cCap = code;
+                var mi = new MenuFlyoutItem { Text = $"{L10n.T(label)} ({code})" };
+                mi.Click += (_, _) =>
+                {
+                    _library.Prefs.ExtraVoiceLanguages ??= [];
+                    if (!_library.Prefs.ExtraVoiceLanguages.Contains(cCap, StringComparer.OrdinalIgnoreCase))
+                        _library.Prefs.ExtraVoiceLanguages.Add(cCap);
+                    _library.SavePrefs();
+                    RenderActivePage();
+                };
+                addLangMenu.Items.Add(mi);
+            }
+            var addLangBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(10, 0, 10, 0),
+                FontSize = 11.5,
+                Content = L10n.T("添加语种"),
+                Flyout = addLangMenu,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(addLangBtn, 1);
+            langSectionHead.Children.Add(addLangBtn);
+        }
+        PageBodyStack.Children.Add(langSectionHead);
+
+        var langVoiceInfos = new List<(string Code, string Title, (string DisplayLabel, string? BrandId, string FallbackIcon, string EffectiveVoiceId, string? ActiveSourceKey) Info)>();
+        foreach (string code in defaultLangCodes)
+        {
+            string curPref = _library.Prefs.GetVoiceForLanguage(code);
+            var info = ResolveBookVoiceDisplay(curPref, isEnglish: code == "en", language: code);
+            langVoiceInfos.Add((code, VoiceBookCardTitle(code), info));
+        }
 
         FluentSettingsCard MakeDefaultBookVoiceCard(
             string cardTitle,
-            bool isEnglish,
+            string langTag,
             (string DisplayLabel, string? BrandId, string FallbackIcon, string EffectiveVoiceId, string? ActiveSourceKey) info,
             string? curPrefId,
             Action<string> onSaveVoice)
         {
-            string langTag = isEnglish ? "en" : "zh";
             bool isPrev = _settingsPreviewingLang == langTag;
 
             var rowActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -1961,7 +2055,7 @@ public sealed partial class SettingsView
                 RenderActivePage();
                 try
                 {
-                    string sample = Yuyue.UI.Reader.ReaderPaneView.PickDailyAuditionQuote(isEnglish);
+                    string sample = Yuyue.UI.Reader.ReaderPaneView.PickDailyAuditionQuote(langTag);
                     await AudioPlayer.PreviewVoiceAsync(_library, info.EffectiveVoiceId, _library.Prefs.SpeechRate, sample);
                 }
                 catch { }
@@ -1992,7 +2086,7 @@ public sealed partial class SettingsView
                 await Yuyue.UI.Reader.ReaderPaneView.ShowVoicePickerDialogAsync(
                     xr,
                     _library,
-                    L10n.T(isEnglish ? "英文书声音" : "中文书声音"),
+                    L10n.T(cardTitle),
                     curPrefId,
                     vid =>
                     {
@@ -2016,19 +2110,16 @@ public sealed partial class SettingsView
                 customIcon: ThemeHelper.CreateBrandLogoImage(info.BrandId, dark, 20));
         }
 
-        PageBodyStack.Children.Add(MakeDefaultBookVoiceCard(
-            "中文书",
-            isEnglish: false,
-            zhInfo,
-            _library.Prefs.VoiceId,
-            vid => _library.Prefs.VoiceId = vid));
-
-        PageBodyStack.Children.Add(MakeDefaultBookVoiceCard(
-            "英文书",
-            isEnglish: true,
-            enInfo,
-            _library.Prefs.VoiceIdEn,
-            vid => _library.Prefs.VoiceIdEn = vid));
+        foreach (var (code, cardTitle, info) in langVoiceInfos)
+        {
+            string cCap = code;
+            PageBodyStack.Children.Add(MakeDefaultBookVoiceCard(
+                cardTitle,
+                cCap,
+                info,
+                _library.Prefs.GetVoiceForLanguage(cCap),
+                vid => _library.Prefs.SetVoiceForLanguage(cCap, vid)));
+        }
 
         // Speech Rate with Slider + Quick Speed Preset Flyout
         var rateRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -2197,8 +2288,10 @@ public sealed partial class SettingsView
         string FormatUsedByBooks(string sourceKey)
         {
             var used = new List<string>();
-            if (zhInfo.ActiveSourceKey == sourceKey) used.Add(L10n.T("中文书"));
-            if (enInfo.ActiveSourceKey == sourceKey) used.Add(L10n.T("英文书"));
+            foreach (var (_, title, info) in langVoiceInfos)
+            {
+                if (info.ActiveSourceKey == sourceKey) used.Add(L10n.T(title));
+            }
             return used.Count > 0 ? $" · {L10n.T("当前用于")} {string.Join(" / ", used)}" : "";
         }
 
@@ -2209,17 +2302,16 @@ public sealed partial class SettingsView
                 xr,
                 _library,
                 $"{sourceTitle} · {L10n.T("试听音色")}",
-                _library.Prefs.VoiceId,
+                _library.Prefs.GetVoiceForLanguage("zh"),
                 vid =>
                 {
                     string norm = CastScriptWorker.NormalizeVoiceId(vid) ?? vid;
                     var hit = AudioPlayer.GetAllVoiceOptions(_library).FirstOrDefault(x => string.Equals(x.Id, vid, StringComparison.OrdinalIgnoreCase));
-                    bool isEnVoice = (hit?.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
-                    if (isEnVoice) _library.Prefs.VoiceIdEn = norm;
-                    else _library.Prefs.VoiceId = norm;
+                    string language = DevicePrefs.VoiceLanguage(hit?.Language);
+                    _library.Prefs.SetVoiceForLanguage(language, norm);
                     _library.SavePrefs();
                     BroadcastVoiceWithoutSelfRefresh();
-                    ShowSettingsSavedToast(isEnVoice ? "已设为英文书默认声音" : "已设为中文书默认声音");
+                    ShowSettingsSavedToast(language switch { "zh" => "已设为中文书默认声音", "en" => "已设为英文书默认声音", _ => "已保存" });
                     RenderActivePage();
                 },
                 darkOverride: dark,
@@ -3011,6 +3103,269 @@ public sealed partial class SettingsView
         RefreshFishExtrasUi();
         body.Children.Add(fishPanel);
 
+        // Local/Custom OpenAI-compatible TTS: Custom Voices & Advanced Parameters (#205)
+        ComboBox? advFormatCombo = null;
+        ComboBox? advLangModeCombo = null;
+        TextBox? advCustomLangBox = null;
+        TextBox? advInstructionsBox = null;
+        TextBox? advExtraBodyBox = null;
+        TextBox? advHeadersBox = null;
+        TextBlock? advErrorTb = null;
+        StackPanel? localExtrasPanel = null;
+
+        if (isLocal)
+        {
+            localExtrasPanel = new StackPanel
+            {
+                Spacing = 10,
+                Visibility = IsCurrentFishTarget() ? Visibility.Collapsed : Visibility.Visible,
+            };
+
+            // 1. Custom Voices management (自定义音色)
+            var cvSection = new StackPanel { Spacing = 6 };
+            cvSection.Children.Add(new TextBlock
+            {
+                Text = L10n.T("自定义音色"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+
+            var cvIdBox = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                PlaceholderText = L10n.T("音色 ID"),
+            };
+            var cvNameBox = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                PlaceholderText = L10n.T("显示名称（可选）"),
+            };
+            var cvLangBox = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                PlaceholderText = L10n.T("语种（留空表示多语言，如 ja / fr）"),
+            };
+            var cvListHost = new StackPanel { Spacing = 4 };
+
+            void RefreshLocalCustomVoicesUi()
+            {
+                cvListHost.Children.Clear();
+                foreach (var item in _library.CloudVoices.GetCustomVoices(prov))
+                {
+                    var row = new Grid
+                    {
+                        ColumnSpacing = 8,
+                        Padding = new Thickness(8, 5, 6, 5),
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(p.Inset),
+                    };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                    string langBadge = string.IsNullOrWhiteSpace(item.Language) ? L10n.T("全部语言") : item.Language;
+                    meta.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = item.Name,
+                        FontSize = 12,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    meta.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = $"{item.Id} · {langBadge}",
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                    row.Children.Add(meta);
+
+                    string rmId = item.Id;
+                    var rmBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                        Content = L10n.T("移除"),
+                        FontSize = 11.5,
+                        MinHeight = 24,
+                        Padding = new Thickness(6, 0, 6, 0),
+                    };
+                    rmBtn.Click += (_, _) =>
+                    {
+                        _library.CloudVoices.RemoveCustomVoice(prov, rmId);
+                        RefreshLocalCustomVoicesUi();
+                    };
+                    Grid.SetColumn(rmBtn, 1);
+                    row.Children.Add(rmBtn);
+                    cvListHost.Children.Add(row);
+                }
+            }
+
+            var addVoiceBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Height = 28,
+                MinHeight = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                Content = L10n.T("添加音色"),
+            };
+            addVoiceBtn.Click += (_, _) =>
+            {
+                string vid = (cvIdBox.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(vid)) return;
+                _library.CloudVoices.SaveCustomVoice(prov, vid, cvNameBox.Text, cvLangBox.Text);
+                cvIdBox.Text = "";
+                cvNameBox.Text = "";
+                cvLangBox.Text = "";
+                RefreshLocalCustomVoicesUi();
+            };
+
+            cvSection.Children.Add(cvIdBox);
+            cvSection.Children.Add(cvNameBox);
+            cvSection.Children.Add(cvLangBox);
+            cvSection.Children.Add(addVoiceBtn);
+            cvSection.Children.Add(cvListHost);
+            RefreshLocalCustomVoicesUi();
+            localExtrasPanel.Children.Add(cvSection);
+
+            // 2. Advanced Parameters Expander (高级参数)
+            var curAdv = _library.CloudVoices.GetAdvancedParams(prov);
+            var advBody = new StackPanel { Spacing = 8, Padding = new Thickness(0, 6, 0, 2) };
+
+            advBody.Children.Add(new TextBlock { Text = L10n.T("返回音频格式"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2) });
+            advFormatCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            string[] fmtKeys = ["auto", "mp3", "wav", "opus", "aac"];
+            foreach (string fk in fmtKeys) advFormatCombo.Items.Add(fk == "auto" ? L10n.T("自动") : fk.ToUpperInvariant());
+            advFormatCombo.SelectedIndex = Math.Max(0, Array.IndexOf(fmtKeys, curAdv.ResponseFormat));
+            advBody.Children.Add(advFormatCombo);
+
+            advBody.Children.Add(new TextBlock { Text = L10n.T("请求语言参数"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2) });
+            advLangModeCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            string[] langModeKeys = ["off", "auto", "custom"];
+            advLangModeCombo.Items.Add(L10n.T("不发送"));
+            advLangModeCombo.Items.Add(L10n.T("跟随当前书籍"));
+            advLangModeCombo.Items.Add(L10n.T("自定义"));
+            advLangModeCombo.SelectedIndex = Math.Max(0, Array.IndexOf(langModeKeys, curAdv.LanguageParamMode));
+            advBody.Children.Add(advLangModeCombo);
+
+            advCustomLangBox = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Text = curAdv.CustomLanguageTag,
+                PlaceholderText = "ja / fr / en-US",
+                Visibility = curAdv.LanguageParamMode == "custom" ? Visibility.Visible : Visibility.Collapsed,
+            };
+            advLangModeCombo.SelectionChanged += (_, _) =>
+            {
+                advCustomLangBox.Visibility = advLangModeCombo.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+            };
+            advBody.Children.Add(advCustomLangBox);
+
+            advBody.Children.Add(new TextBlock { Text = L10n.T("默认朗读指令（可选）"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2) });
+            advInstructionsBox = new TextBox
+            {
+                Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+                Text = curAdv.DefaultInstructions,
+                PlaceholderText = L10n.T("默认朗读指令（可选）"),
+            };
+            advBody.Children.Add(advInstructionsBox);
+
+            advBody.Children.Add(new TextBlock { Text = L10n.T("附加 JSON 参数（可选）"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2) });
+            advExtraBodyBox = new TextBox
+            {
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 56,
+                MaxHeight = 110,
+                FontSize = 12,
+                Text = curAdv.ExtraBodyJson,
+                PlaceholderText = "{\"speed\": 1.0}",
+            };
+            advBody.Children.Add(advExtraBodyBox);
+
+            advBody.Children.Add(new TextBlock { Text = L10n.T("自定义请求头（JSON，可选）"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T2) });
+            advHeadersBox = new TextBox
+            {
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinHeight = 50,
+                MaxHeight = 100,
+                FontSize = 12,
+                Text = curAdv.CustomHeadersJson,
+                PlaceholderText = "{\"X-Custom-Header\": \"value\"}",
+            };
+            advBody.Children.Add(advHeadersBox);
+
+            advErrorTb = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.Danger),
+                TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Collapsed,
+            };
+            advBody.Children.Add(advErrorTb);
+
+            var advExpander = new Expander
+            {
+                Header = L10n.T("高级参数"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = advBody,
+            };
+            localExtrasPanel.Children.Add(advExpander);
+            body.Children.Add(localExtrasPanel);
+
+            if (urlBox is not null)
+            {
+                urlBox.TextChanged += (_, _) =>
+                {
+                    if (localExtrasPanel is not null)
+                        localExtrasPanel.Visibility = IsCurrentFishTarget() ? Visibility.Collapsed : Visibility.Visible;
+                };
+            }
+        }
+
+        bool ValidateAndPersistAdvancedParams()
+        {
+            if (!isLocal || IsCurrentFishTarget() || advFormatCombo is null || advLangModeCombo is null)
+                return true;
+            if (!CloudVoiceService.TryValidateJsonObject(advExtraBodyBox?.Text, out string? bodyErr))
+            {
+                if (advErrorTb is not null)
+                {
+                    advErrorTb.Text = L10n.T(bodyErr ?? "附加 JSON 参数格式有误，需为 JSON 对象");
+                    advErrorTb.Visibility = Visibility.Visible;
+                }
+                return false;
+            }
+            if (!CloudVoiceService.TryValidateJsonObject(advHeadersBox?.Text, out string? hdrErr))
+            {
+                if (advErrorTb is not null)
+                {
+                    advErrorTb.Text = L10n.T(hdrErr ?? "附加 JSON 参数格式有误，需为 JSON 对象");
+                    advErrorTb.Visibility = Visibility.Visible;
+                }
+                return false;
+            }
+            if (advErrorTb is not null) advErrorTb.Visibility = Visibility.Collapsed;
+            string[] fmtKeys = ["auto", "mp3", "wav", "opus", "aac"];
+            string[] langModeKeys = ["off", "auto", "custom"];
+            int fmtIdx = Math.Clamp(advFormatCombo.SelectedIndex, 0, fmtKeys.Length - 1);
+            int lmIdx = Math.Clamp(advLangModeCombo.SelectedIndex, 0, langModeKeys.Length - 1);
+            _library.CloudVoices.SaveAdvancedParams(prov, new CustomTtsAdvancedParams
+            {
+                ResponseFormat = fmtKeys[fmtIdx],
+                LanguageParamMode = langModeKeys[lmIdx],
+                CustomLanguageTag = (advCustomLangBox?.Text ?? "").Trim(),
+                DefaultInstructions = (advInstructionsBox?.Text ?? "").Trim(),
+                ExtraBodyJson = (advExtraBodyBox?.Text ?? "").Trim(),
+                CustomHeadersJson = (advHeadersBox?.Text ?? "").Trim(),
+            });
+            return true;
+        }
+
         var foot = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -3024,6 +3379,7 @@ public sealed partial class SettingsView
         };
         testBtn.Click += async (_, _) =>
         {
+            if (!ValidateAndPersistAdvancedParams()) return;
             PersistFields();
             testBtn.IsEnabled = false;
             statusTb.Text = L10n.T("正在探测并拉取可用音色…");
@@ -3070,6 +3426,7 @@ public sealed partial class SettingsView
         };
         saveBtn.Click += (_, _) =>
         {
+            if (!ValidateAndPersistAdvancedParams()) return;
             PersistFields();
             BroadcastVoiceWithoutSelfRefresh();
             dlgRef?.Hide();
@@ -3082,7 +3439,10 @@ public sealed partial class SettingsView
         foot.Children.Add(saveBtn);
         body.Children.Add(foot);
 
-        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 460, body, tint: _library.Prefs.Tint);
+        FrameworkElement dialogContent = isLocal
+            ? new ScrollViewer { MaxHeight = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body }
+            : body;
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 480, dialogContent, tint: _library.Prefs.Tint);
         await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
     }
 
@@ -3103,6 +3463,7 @@ public sealed partial class SettingsView
             _library.Prefs.CloudVoiceDismissed.Add(pKey);
             _library.Prefs.CachedCloudModels.Remove(pKey);
             _library.Prefs.CustomCloudVoices.Remove(pKey);
+            _library.Prefs.CloudVoiceAdvancedParams.Remove(pKey);
             _library.Prefs.FishCatalogMeta.Remove(pKey);
         }
         else
@@ -3116,6 +3477,12 @@ public sealed partial class SettingsView
             _library.Prefs.CustomCloudVoices.Remove(pKey);
             _library.Prefs.FishCatalogMeta.Remove(pKey);
         }
+        string cloudPrefix = $"cloud.{pKey}.";
+        _library.Prefs.ClearVoicesMatching(v =>
+        {
+            string norm = CastScriptWorker.NormalizeVoiceId(v) ?? (v ?? "");
+            return norm.StartsWith(cloudPrefix, StringComparison.OrdinalIgnoreCase);
+        });
         _library.SavePrefs();
         BroadcastVoiceWithoutSelfRefresh();
     }

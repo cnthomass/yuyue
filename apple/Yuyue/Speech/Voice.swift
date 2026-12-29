@@ -148,18 +148,28 @@ enum Voices {
         var system: [SystemVoice]
     }
 
-    static func catalog(for tag: String, bookID: String? = nil) -> Catalog {
+    static func catalog(for tag: String, bookID: String? = nil, allLanguages: Bool = false) -> Catalog {
         let recommended: RecommendedState?
         var readyList: [any Voice] = []
-        if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(tag) {
-            readyList += NeuTtsModel.builtinVoices(for: tag)
-        }
-        if KokoroModel.isInstalled, CardVoice.supportsLanguage(tag) {
-            readyList += KokoroModel.builtinVoices(for: tag)
+        if allLanguages {
+            if NeuTtsModel.isReadyToSpeak {
+                readyList += NeuTtsModel.allSpeakers().map { NeuTtsVoice(spec: $0) }
+            }
+            if KokoroModel.isInstalled {
+                readyList += KokoroModel.builtinVoices(for: "zh")
+                readyList += KokoroModel.builtinVoices(for: "en")
+            }
+        } else {
+            if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(tag) {
+                readyList += NeuTtsModel.builtinVoices(for: tag)
+            }
+            if KokoroModel.isInstalled, CardVoice.supportsLanguage(tag) {
+                readyList += KokoroModel.builtinVoices(for: tag)
+            }
         }
         if !readyList.isEmpty {
             recommended = .ready(readyList)
-        } else if !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) {
+        } else if !allLanguages && !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) {
             recommended = nil
         } else if KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported {
             recommended = .unsupported
@@ -176,8 +186,8 @@ enum Voices {
             },
             clones: clones,
             bookCards: unique(bookCards),
-            cloud: unique(CloudVoice.all().filter { $0.speaks(tag) }),
-            system: SystemVoice.all(for: tag)
+            cloud: unique(allLanguages ? CloudVoice.all() : CloudVoice.all().filter { $0.speaks(tag) }),
+            system: allLanguages ? SystemVoice.all() : SystemVoice.all(for: tag)
         )
     }
 
@@ -273,6 +283,9 @@ enum Voices {
         }
         if lower.hasPrefix("pt") {
             return "A chuva da manhã tinha acabado de parar, então caminhamos devagar pela margem do rio."
+        }
+        if lower.hasPrefix("ru") {
+            return "Утренний дождь только что закончился, и мы неспешно пошли вдоль тихого берега реки."
         }
         return "今天早上下了一场小雨，我们沿着河边慢慢走回家。"
     }

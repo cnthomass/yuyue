@@ -445,6 +445,8 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             oneDriveEmail = null
         }
         Prefs.set(METHOD, "none")
+        Prefs.set(LAST, 0L)
+        lastSynced = null
         method = "none"
         state = State.Idle
     }
@@ -639,9 +641,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         }
         Prefs.set(SEEN, JSONObject(seen as Map<*, *>).toString())
         val version = currentVersionKey()
-        if (files[mine] == null || Prefs.string(WRITTEN) != version) {
+        if (force || files[mine] == null || Prefs.string(WRITTEN) != version) {
+            runCatching { core.recordDeviceSync(System.currentTimeMillis()) }
             folder.write(mine, core.exportChangesExcept("{}", parts).toByteArray(Charsets.UTF_8))
-            Prefs.set(WRITTEN, version)
+            Prefs.set(WRITTEN, currentVersionKey())
         }
         Prefs.set(LEFT_OUT_DONE, leftOut.sorted().joinToString(","))
         return applied to files

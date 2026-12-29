@@ -17,13 +17,20 @@ struct PhoneListening: View {
 
     private static func voiceDefaultsFingerprint() -> String {
         let d = UserDefaults.standard
-        let books = VoiceBook.allCases.map { b in
-            "\(b.rawValue):\(d.string(forKey: b.key) ?? "")"
+        let voiceKeys = d.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix("player.voice.") }
+            .sorted()
+        let books = voiceKeys.map { k in
+            "\(k):\(d.string(forKey: k) ?? "")"
         }.joined(separator: "|")
         let providers = CloudVoice.Provider.allCases.map { p in
-            "\(p.rawValue):\(d.bool(forKey: p.dismissedName)):\(d.string(forKey: "voice.cloud.\(p.rawValue).endpoint") ?? ""):\(d.string(forKey: "voice.cloud.\(p.rawValue).model") ?? "")"
+            let customCount = (d.array(forKey: p.customVoicesName) as? [[String]])?.count ?? 0
+            let voicesCount = (d.array(forKey: p.voicesName) as? [[String]])?.count ?? 0
+            let adv = p.localAdvancedParams.cacheSignature
+            return "\(p.rawValue):\(d.bool(forKey: p.enabledName)):\(d.bool(forKey: p.dismissedName)):\(d.string(forKey: p.urlName) ?? ""):\(d.string(forKey: p.modelName) ?? ""):\(customCount):\(voicesCount):\(adv)"
         }.joined(separator: "|")
-        return "\(books)#\(providers)#\(d.double(forKey: "player.rate"))"
+        let localTitle = d.string(forKey: "tts.local.title") ?? ""
+        return "\(books)#\(providers)#\(localTitle)#\(d.double(forKey: "player.rate"))"
     }
 
     var body: some View {
@@ -154,7 +161,7 @@ struct PhoneListening: View {
     }
 
     private func row(_ source: VoiceSource) -> some View {
-        let reading = VoiceBook.allCases.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? "\(b.title) · \($0.name)" : nil } }
+        let reading = VoiceBook.displayedReads.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? "\(b.title) · \($0.name)" : nil } }
         let compact = sizeClass == .compact
         return HStack(spacing: YYUI.s(10)) {
             ServiceTile(mark: source.mark, size: YYUI.s(26))
@@ -543,6 +550,7 @@ private struct PhoneCloudConnected: View {
     @State private var key = ""
     @State private var url = ""
     @State private var model = ""
+    @State private var customName = ""
     @State private var region = CloudVoice.Provider.region
     @State private var connect = AutoConnect()
     @State private var check = AutoConnect()
@@ -564,8 +572,12 @@ private struct PhoneCloudConnected: View {
                     }
                 } else if provider.isLocal {
                     if editing {
+                        if provider == .local {
+                            PanelField(label: String(localized: "名称"), text: $customName, prompt: String(localized: "比如 家里电脑"), mono: false, submit: saveLocal, cancel: stop)
+                        }
                         PanelField(label: String(localized: "地址"), text: $url, prompt: provider.urlHint, autofocus: true, submit: saveLocal, cancel: stop)
                         PanelField(label: String(localized: "模型"), text: $model, prompt: CloudVoice.isFishTtsEndpoint(url) ? CloudVoice.defaultFishModel : provider.defaultModel, submit: saveLocal, cancel: stop)
+                        PanelField(label: String(localized: "密钥"), text: $key, prompt: provider.keyHint, secure: true, submit: saveLocal, cancel: stop)
                         PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
                             Text("保存并重连").foregroundStyle(YYColor.ok)
                             Spacer(minLength: 0)
@@ -577,8 +589,10 @@ private struct PhoneCloudConnected: View {
                             Text(provider.savedURL).font(.yy(size: PanelScale.k * 11.5, design: .monospaced)).foregroundStyle(YYColor.t2).lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.right").font(.yy(size: PanelScale.k * 9.5, weight: .semibold)).foregroundStyle(YYColor.t3)
                         } action: {
+                            customName = UserDefaults.standard.string(forKey: "tts.local.title") ?? ""
                             url = provider.savedURL
                             model = provider.savedModel
+                            key = provider.key ?? ""
                             editing = true
                         }
                         PanelRow { Text("模型") } trailing: {
@@ -649,6 +663,15 @@ private struct PhoneCloudConnected: View {
                     fishTick &+= 1
                     changed()
                 }
+            } else if provider.isLocal {
+                LocalCustomVoicesSection(provider: provider) {
+                    fishTick &+= 1
+                    changed()
+                }
+                LocalAdvancedParamsSection(provider: provider) {
+                    fishTick &+= 1
+                    changed()
+                }
             }
         }
         .animation(YYMotion.standard, value: editing)
@@ -673,7 +696,15 @@ private struct PhoneCloudConnected: View {
     }
 
     private func saveLocal() {
-        let p = provider, u = url, m = model, k = provider.key ?? ""
+        let p = provider, u = url, m = model, k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if p == .local {
+            let cleanName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanName.isEmpty {
+                UserDefaults.standard.removeObject(forKey: "tts.local.title")
+            } else {
+                UserDefaults.standard.set(cleanName, forKey: "tts.local.title")
+            }
+        }
         connect.start(String(localized: "正在重连 \(p.title)…"), delay: .zero) {
             try await p.tryLocal(url: u, model: m, key: k)
         } done: {

@@ -128,6 +128,46 @@ class CloudVoiceTest {
     }
 
     @Test
+    fun localAdvancedParamsBuildRequestSafelyAndInvalidateCacheKey() {
+        assertTrue(CloudVoice.parseOptionalJsonObject("").isSuccess)
+        assertTrue(CloudVoice.parseOptionalJsonObject("""{"speed":1.1}""").isSuccess)
+        assertTrue(CloudVoice.parseOptionalJsonObject("[1,2]").isFailure)
+        assertTrue(CloudVoice.parseOptionalJsonObject("{broken").isFailure)
+
+        val p1 = CloudVoice.LocalTtsAdvancedParams(
+            responseFormat = "mp3",
+            languageMode = "auto",
+            instructions = "calm narrator",
+            extraBody = """{"input":"HACKED","speed":1.15,"seed":42}""",
+            customHeaders = """{"X-Api-Version":"2","X-Trace":"abc"}""",
+        )
+        val built = CloudVoice.buildLocalSpeechRequest(
+            model = "kokoro",
+            voiceID = "af_heart",
+            text = "Hello world",
+            language = "en-US",
+            actingInstruction = null,
+            apiKey = "secret-key",
+            params = p1,
+        )
+        assertEquals("mp3", built.expectedExt)
+        assertEquals("Hello world", built.bodyMap["input"])
+        assertEquals("mp3", built.bodyMap["response_format"])
+        assertEquals("en-US", built.bodyMap["language"])
+        assertEquals("calm narrator", built.bodyMap["instructions"])
+        assertEquals(1.15, (built.bodyMap["speed"] as Number).toDouble(), 1e-6)
+        assertEquals(42L, (built.bodyMap["seed"] as Number).toLong())
+        assertTrue(built.bodyJson.contains("\"input\":\"Hello world\""))
+        assertTrue(built.headers.contains("Authorization" to "Bearer secret-key"))
+        assertTrue(built.headers.contains("X-Api-Version" to "2"))
+        assertTrue(built.headers.contains("X-Trace" to "abc"))
+
+        val p2 = p1.copy(extraBody = """{"speed":1.25}""")
+        assertTrue(p1.cacheFingerprint("kokoro", "en-US") != p2.cacheFingerprint("kokoro", "en-US"))
+        assertTrue(p1.cacheFingerprint("kokoro", "en-US") != p1.cacheFingerprint("kokoro", "ja-JP"))
+    }
+
+    @Test
     fun inFlightDeduplicatorSharesSingleFetchAndRespectsIndependentCancellation() = runBlocking {
         val dedup = CloudVoice.InFlightDeduplicator<String>()
         val fetchCount = AtomicInteger(0)

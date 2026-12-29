@@ -2779,7 +2779,7 @@ private struct TocPanel: View {
 
     private func row(_ c: Chapter, currentID: Int?, numberWidth: CGFloat) -> some View {
         let current = c.id == currentID
-        let past = (currentID ?? -1) > c.id
+        let past = model.isChapterPast(c, currentID: currentID, in: chapters)
         let t = ChapterTitle(c.title)
         return Button { model.go(to: c.item) } label: {
             // Only the chapter being read wraps; the rest stay one line.

@@ -38,6 +38,9 @@ pub struct DeviceInfo {
     pub last_book: Option<String>,
     pub last_fraction: Option<f64>,
     pub last_at: Option<i64>,
+    /// When this device last completed a sync upload (wall-clock ms).
+    #[uniffi(default = None)]
+    pub synced_at: Option<i64>,
 }
 
 /// Per-book clearable section cache size (`sections.pak` / legacy `s/`).
@@ -212,6 +215,9 @@ pub struct BookSummary {
     /// When it was begun.
     #[uniffi(default = None)]
     pub started_at: Option<i64>,
+    /// Furthest progress ever reached across devices (`0.0..=1.0`, monotonic when revisiting earlier pages).
+    #[uniffi(default = 0.0)]
+    pub furthest_progress: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -701,7 +707,7 @@ impl YuyueCore {
     /// Batch-loads `book/`, `shelf`, `progress/`, `device/`, and `tag/` on a concurrent WAL
     /// read-only connection without contending on writes or triggering `book::reimport()`.
     pub fn books(&self) -> Result<Vec<BookSummary>> {
-        let (fields, mut memberships, mut latest_progress, mut tags_by_book) = {
+        let (fields, mut memberships, mut latest_progress, mut furthest_by_book, mut tags_by_book) = {
             let store = self.read_store()?;
             let book_fields = store.entities("book/")?;
             let memberships = crate::shelf::collections_by_book(&store, None)?;
@@ -718,6 +724,7 @@ impl YuyueCore {
 
             // Latest progress per book ordered by effective timestamp/HLC stamp (exact match to `all_progress().next()`).
             let mut latest_progress: HashMap<String, (String, Progress)> = HashMap::new();
+            let mut furthest_by_book: HashMap<String, f64> = HashMap::new();
             store.visit_prefix_rows("progress/", |entity, field, p, hlc| {
                 if field != "position" {
                     return;
@@ -725,6 +732,11 @@ impl YuyueCore {
                 let Some((book_id, device)) = entity.strip_prefix("progress/").and_then(|r| r.split_once('/')) else {
                     return;
                 };
+                let frac = progress_furthest_fraction(&p);
+                let entry = furthest_by_book.entry(book_id.to_string()).or_insert(0.0);
+                if frac > *entry {
+                    *entry = frac;
+                }
                 let at = p["at"].as_i64().unwrap_or(0);
                 let sort_key = progress_sort_key(device, hlc, at);
                 let replace = latest_progress
@@ -775,7 +787,7 @@ impl YuyueCore {
                 tags_by_book.insert(book_id, list.into_iter().map(|(_, t)| t).collect());
             }
 
-            (book_fields, memberships, latest_progress, tags_by_book)
+            (book_fields, memberships, latest_progress, furthest_by_book, tags_by_book)
         };
 
         let mut books = Vec::with_capacity(fields.len());
@@ -785,9 +797,10 @@ impl YuyueCore {
             let record = crate::tracking::is_record(&fields);
             let manifest = if record { None } else { self.manifest_for_shelf(id).ok() };
             let latest = latest_progress.remove(id).map(|(_, p)| p);
+            let furthest_progress = furthest_by_book.remove(id).unwrap_or(0.0);
             let tags = tags_by_book.remove(id).unwrap_or_default();
             let collections = memberships.remove(id).unwrap_or_default();
-            books.push(self.build_summary(id, fields, collections, manifest, latest, tags));
+            books.push(self.build_summary(id, fields, collections, manifest, latest, furthest_progress, tags));
         }
         books.sort_by_key(|b| std::cmp::Reverse(b.opened_at.unwrap_or(0).max(b.added_at)));
         Ok(books)
@@ -1120,7 +1133,28 @@ impl YuyueCore {
         let mut store = lock(&self.store);
         let entity = format!("progress/{book_id}/{}", store.device());
         let book = format!("book/{book_id}");
-        let value = json!({ "section": position.section, "sentence": position.sentence, "fraction": fraction, "at": now });
+        // Retain the previous frontier when revisiting earlier pages. Legacy records
+        // have only section/fraction, which are also the best available initial frontier.
+        let prev_val = store.get(&entity, "position")?;
+        let (prev_sec, prev_sen) = prev_val.as_ref().map(progress_frontier_pos).unwrap_or((0, 0));
+        let prev_frac = prev_val.as_ref().map(progress_furthest_fraction).unwrap_or(0.0);
+        let max_sec = m.sections.len().saturating_sub(1) as u32;
+        let cur_sec = position.section.min(max_sec);
+        let (furthest_sec, furthest_sen) = if (cur_sec, position.sentence) >= (prev_sec, prev_sen) {
+            (cur_sec, position.sentence)
+        } else {
+            (prev_sec.min(max_sec), prev_sen)
+        };
+        let furthest_frac = prev_frac.max(fraction).clamp(0.0, 1.0);
+        let value = json!({
+            "section": position.section,
+            "sentence": position.sentence,
+            "fraction": fraction,
+            "at": now,
+            "furthestSection": furthest_sec,
+            "furthestSentence": furthest_sen,
+            "furthestFraction": furthest_frac,
+        });
         let needs_started = store.get(&book, "startedAt")?.is_none_or(|v| v.is_null());
         let mut writes: Vec<(&str, &str, Value)> = Vec::with_capacity(3);
         writes.push((entity.as_str(), "position", value));
@@ -1141,6 +1175,17 @@ impl YuyueCore {
     /// The most recent position on any device, to offer "continue where you left off on iPad".
     pub fn latest_progress(&self, book_id: String) -> Result<Option<Progress>> {
         Ok(self.all_progress(&book_id)?.into_iter().next())
+    }
+
+    /// Chapter history only. Never use this for resume or spoiler authorization.
+    pub fn furthest_section(&self, book_id: String) -> Result<u32> {
+        let mut furthest = 0;
+        self.read_store()?.visit_prefix_rows(&format!("progress/{book_id}/"), |_, field, value, _| {
+            if field == "position" {
+                furthest = furthest.max(progress_frontier(&value));
+            }
+        })?;
+        Ok(furthest)
     }
 
     pub fn reader_settings(&self) -> Result<ReaderSettings> {
@@ -1480,6 +1525,14 @@ impl YuyueCore {
 
 #[uniffi::export]
 impl YuyueCore {
+    /// Records when this device completed a sync upload so peer devices also see up-to-date sync timestamps.
+    pub fn record_device_sync(&self, at_ms: i64) -> Result<()> {
+        let mut store = lock(&self.store);
+        let entity = format!("device/{}", store.device());
+        store.set(&entity, "syncedAt", json!(at_ms))?;
+        Ok(())
+    }
+
     /// The devices sharing this library, this one first, then the most recently used.
     pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let store = self.read_store()?;
@@ -1498,6 +1551,7 @@ impl YuyueCore {
                     last_book: None,
                     last_fraction: None,
                     last_at: None,
+                    synced_at: f.get("syncedAt").and_then(Value::as_i64),
                 })
             })
             .collect();
@@ -1512,7 +1566,11 @@ impl YuyueCore {
                     d.last_at = Some(at);
                 }
         }
-        out.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(b.last_at.cmp(&a.last_at)));
+        out.sort_by(|a, b| {
+            b.this_device
+                .cmp(&a.this_device)
+                .then(b.synced_at.max(b.last_at).cmp(&a.synced_at.max(a.last_at)))
+        });
         Ok(out)
     }
 }
@@ -1758,13 +1816,19 @@ impl YuyueCore {
     }
 
     fn summary_inner(&self, id: &str, allow_reimport: bool) -> Result<BookSummary> {
-        let (fields, memberships, latest, tags) = {
+        let (fields, memberships, latest, furthest_progress, tags) = {
             let store = self.read_store()?;
             let fields = store.fields(&format!("book/{id}"))?;
             let memberships = crate::shelf::collections_by_book(&store, Some(id))?.remove(id).unwrap_or_default();
             let latest = self.all_progress_with(&store, id)?.into_iter().next();
+            let mut furthest = 0.0_f64;
+            store.visit_prefix_rows(&format!("progress/{id}/"), |_, field, val, _| {
+                if field == "position" {
+                    furthest = furthest.max(progress_furthest_fraction(&val));
+                }
+            })?;
             let tags = crate::tracking::tags_of(&store, id)?;
-            (fields, memberships, latest, tags)
+            (fields, memberships, latest, furthest, tags)
         };
         let record = crate::tracking::is_record(&fields);
         let manifest = if record {
@@ -1774,7 +1838,7 @@ impl YuyueCore {
         } else {
             self.manifest_for_shelf(id).ok()
         };
-        Ok(self.build_summary(id, fields, memberships, manifest, latest, tags))
+        Ok(self.build_summary(id, fields, memberships, manifest, latest, furthest_progress, tags))
     }
 
     fn build_summary(
@@ -1784,11 +1848,18 @@ impl YuyueCore {
         collections: Vec<String>,
         manifest: Option<Arc<Manifest>>,
         latest: Option<Progress>,
+        furthest_progress: f64,
         tags: Vec<String>,
     ) -> BookSummary {
         let record = crate::tracking::is_record(&fields);
         let text = |k: &str| fields.get(k).and_then(Value::as_str).map(str::to_string);
         let progress = latest.as_ref().map_or(0.0, |p| p.fraction);
+        let status = crate::shelf::status(&fields, progress);
+        let furthest_progress = if status == ReadingStatus::Finished {
+            1.0
+        } else {
+            furthest_progress.max(progress).clamp(0.0, 1.0)
+        };
         let page = latest
             .as_ref()
             .filter(|p| manifest.as_ref().and_then(|m| m.sections.get(p.position.section as usize)).is_some_and(|s| s.pages > 0))
@@ -1827,7 +1898,7 @@ impl YuyueCore {
             opened_at: fields.get("openedAt").and_then(Value::as_i64),
             finished_at: fields.get("finishedAt").and_then(Value::as_i64),
             progress,
-            status: crate::shelf::status(&fields, progress),
+            status,
             collections,
             read_minutes: manifest.as_ref().map(|m| m.read_minutes).unwrap_or(0),
             listen_minutes: manifest.as_ref().map(|m| m.listen_minutes).unwrap_or(0),
@@ -1838,6 +1909,7 @@ impl YuyueCore {
             comment: text("comment"),
             tags,
             started_at: fields.get("startedAt").and_then(Value::as_i64),
+            furthest_progress,
         }
     }
 
@@ -2078,6 +2150,29 @@ fn section_kind(kind: Kind) -> SectionKind {
 fn in_order(m: &Manifest, i: usize, speech: bool) -> bool {
     let s = &m.sections[i];
     s.linear && (!speech || (s.kind == Kind::Text && s.spoken_sentence_count() > 0))
+}
+
+fn progress_frontier(value: &Value) -> u32 {
+    let section = value["section"].as_u64().unwrap_or(0);
+    u32::try_from(value["furthestSection"].as_u64().unwrap_or(section).max(section)).unwrap_or(0)
+}
+
+fn progress_frontier_pos(value: &Value) -> (u32, u32) {
+    let cur_sec = u32::try_from(value["section"].as_u64().unwrap_or(0)).unwrap_or(0);
+    let cur_sen = u32::try_from(value["sentence"].as_u64().unwrap_or(0)).unwrap_or(0);
+    let f_sec = u32::try_from(value["furthestSection"].as_u64().unwrap_or(cur_sec as u64)).unwrap_or(cur_sec);
+    let f_sen = u32::try_from(value["furthestSentence"].as_u64().unwrap_or(if f_sec == cur_sec { cur_sen as u64 } else { 0 })).unwrap_or(0);
+    if (f_sec, f_sen) >= (cur_sec, cur_sen) {
+        (f_sec, f_sen)
+    } else {
+        (cur_sec, cur_sen)
+    }
+}
+
+fn progress_furthest_fraction(value: &Value) -> f64 {
+    let cur = value["fraction"].as_f64().unwrap_or(0.0);
+    let furthest = value["furthestFraction"].as_f64().unwrap_or(cur);
+    if furthest.is_finite() { furthest.max(cur).clamp(0.0, 1.0) } else { cur.clamp(0.0, 1.0) }
 }
 
 /// Orders progress entries across devices. Native Yuyue devices use their HLC stamp directly;
@@ -2990,6 +3085,11 @@ mod tests {
         core.set_book_reader_settings(summary.id.clone(), Some(s)).unwrap();
         let vert_html = core.section_document(summary.id.clone(), 0, geometry()).unwrap();
         assert!(vert_html.contains(r#"data-yy-writing="vertical""#), "{vert_html}");
+
+        // Device sync timestamp round-trip.
+        core.record_device_sync(1_735_000_123_000).unwrap();
+        let devs = core.devices().unwrap();
+        assert_eq!(devs[0].synced_at, Some(1_735_000_123_000));
 
         drop(core);
         let _ = std::fs::remove_dir_all(&dir);

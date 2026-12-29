@@ -264,6 +264,7 @@ fun VoicePickerSheet(
 ) {
     var route by remember { mutableStateOf<PickerSubRoute>(PickerSubRoute.List) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var showAllLanguages by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
@@ -280,8 +281,25 @@ fun VoicePickerSheet(
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(t("声音"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, modifier = Modifier.weight(1f))
+                        val chipShape = RoundedCornerShape(999.dp)
+                        Box(
+                            Modifier
+                                .clip(chipShape)
+                                .background(if (showAllLanguages) YY.tint.accentSoft else YY.c.inset)
+                                .border(0.5.dp, if (showAllLanguages) YY.tint.accent.copy(alpha = 0.45f) else YY.c.line, chipShape)
+                                .clickable { showAllLanguages = !showAllLanguages }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                t("全部语言"),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (showAllLanguages) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (showAllLanguages) YY.tint.accent else YY.c.t2,
+                            )
+                        }
                         Box(
                             Modifier
                                 .offset(x = 9.dp)
@@ -321,6 +339,7 @@ fun VoicePickerSheet(
                             selectedId = selectedId,
                             sampleText = previewSampleLine(nextBookSentence, language),
                             refreshKey = refreshTick,
+                            showAllLanguages = showAllLanguages,
                             readyVoiceId = readyVoiceId,
                             onPickFollowNarrator = null,
                             onPickVoice = { v ->
@@ -429,6 +448,7 @@ fun VoiceGroupsContent(
     selectedId: String?,
     sampleText: String,
     refreshKey: Int = 0,
+    showAllLanguages: Boolean = false,
     readyVoiceId: String? = null,
     followTitle: String? = null,
     followSubtitle: String? = null,
@@ -479,19 +499,19 @@ fun VoiceGroupsContent(
 
     DisposableEffect(Unit) { onDispose { stopLocalPreview() } }
 
-    LaunchedEffect(language, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(language, showAllLanguages, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class) {
         if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         withContext(Dispatchers.IO) {
             KokoroModel.register(core, dataDir)
-            val neu = NeuTtsModel.voices(dataDir, language)
-            val kok = KokoroModel.voices(core, dataDir, language)
+            val neu = if (showAllLanguages) NeuTtsModel.voices(dataDir) else NeuTtsModel.voices(dataDir, language)
+            val kok = if (showAllLanguages) KokoroModel.voices(core, dataDir) else KokoroModel.voices(core, dataDir, language)
             val rec = emptyList<VoiceCard>()
             val cCards = core.cardsCloned()
             val des = emptyList<VoiceCard>()
-            val cld = CloudVoice.all().filter { it.speaks(language) }
+            val cld = if (showAllLanguages) CloudVoice.all() else CloudVoice.all().filter { it.speaks(language) }
             val sys = SystemVoice.Engine.voices()
-                .filter { it.speaks(language) }
+                .let { list -> if (showAllLanguages) list else list.filter { it.speaks(language) } }
                 .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
             neuTtsVoices = neu
             kokoroVoices = kok

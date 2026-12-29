@@ -129,7 +129,7 @@ struct PhoneReadingShelf<Menu: View>: View {
 
     /// Two or more: the picked book's line under the row.
     private func line(_ book: BookSummary) -> some View {
-        ReadingLine(symbol: mark(book), title: book.title, meta: meta(book), progress: book.progress,
+        ReadingLine(symbol: mark(book), title: book.title, meta: meta(book), progress: book.displayedProgress,
                     percent: book.percent, listen: { listen(book) }, read: { read(book) })
             .id(book.id)
             .transition(.opacity)
@@ -167,7 +167,7 @@ struct PhoneReadingShelf<Menu: View>: View {
                     Text(book.percent).font(.yy(size: 12.5).monospacedDigit()).foregroundStyle(YYColor.t3)
                 }
                 .padding(.bottom, 8)
-                ReadingRule(value: book.progress)
+                ReadingRule(value: book.displayedProgress)
             }
             .padding(.top, 4)
             .frame(height: Self.cover.height)

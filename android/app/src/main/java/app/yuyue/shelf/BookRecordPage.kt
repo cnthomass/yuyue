@@ -1,5 +1,7 @@
 package app.yuyue.shelf
 
+import app.yuyue.library.effectiveProgress
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -104,7 +106,7 @@ private fun Record(library: Library, book: BookSummary, pick: () -> Unit, delete
     var brewingStudio by remember { mutableStateOf(false) }
     var mentions by remember(book.id) { mutableStateOf<List<uniffi.yuyue_core.BookPodcastMention>>(emptyList()) }
     var log by remember(book.id) { mutableStateOf<List<Triple<Long, String, String>>>(emptyList()) }
-    LaunchedEffect(book.id, book.progress, book.record, book.title, brewingStudio) {
+    LaunchedEffect(book.id, book.progress, book.furthestProgress, book.record, book.title, brewingStudio) {
         val loaded = withContext(Dispatchers.IO) {
             val m = runCatching { library.core.marks(book.id) }.getOrDefault(emptyList()).sortedByDescending { it.at }
             val a = if (book.record) null else runCatching { library.core.bookDescription(book.id) }.getOrNull()
@@ -165,7 +167,7 @@ private fun Record(library: Library, book: BookSummary, pick: () -> Unit, delete
                 val audio = book.format == uniffi.yuyue_core.BookFormat.AUDIO
                 val next = when {
                     book.status == ReadingStatus.FINISHED -> if (audio) t("重听") else t("重读")
-                    book.status == ReadingStatus.WANT && book.progress == 0.0 -> if (audio) t("开始听") else t("开始读")
+                    book.status == ReadingStatus.WANT && book.effectiveProgress == 0.0 -> if (audio) t("开始听") else t("开始读")
                     current != null -> if (audio) t("接着听 · 第 %lld 集", current.number) else t("接着读 · 第 %lld 章", current.number)
                     else -> if (audio) t("接着听") else t("接着读")
                 }
@@ -276,7 +278,7 @@ private fun standing(book: BookSummary, spent: Pair<Int, Int>): String = buildLi
         val (read, listen) = spent
         if (read > 0) add(t("读了 %@", duration(read)))
         if (listen > 0) add(t("听了 %@", duration(listen)))
-        if (book.status != ReadingStatus.FINISHED && book.progress > 0) add(book.remaining)
+        if (book.status != ReadingStatus.FINISHED && book.effectiveProgress > 0) add(book.remaining)
     }
 }.joinToString(" · ")
 

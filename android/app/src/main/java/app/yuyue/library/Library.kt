@@ -155,7 +155,7 @@ class Library(private val context: Context) {
     var openedSnapshot by mutableStateOf<Pair<File, uniffi.yuyue_core.SnapshotInfo>?>(null)
     /** Where a book stands chapter by chapter, loaded off the main thread and cached per-book so
      *  loading one book only recomposes that single card (O(1) instead of O(N²)). */
-    private val chapterStates = mutableMapOf<String, MutableState<Pair<Double, List<ChapterRow>>?>>()
+    private val chapterStates = mutableMapOf<String, MutableState<Pair<String, List<ChapterRow>>?>>()
     private val chapterLoadsInFlight = mutableSetOf<String>()
     /** Cached `BookDetail` map for global Search so switching tabs avoids rescanning the entire library. */
     @Volatile private var searchDetailCache: Pair<List<String>, Map<String, uniffi.yuyue_core.BookDetail?>>? = null
@@ -336,20 +336,25 @@ class Library(private val context: Context) {
         if (!book.available || book.record || book.format == uniffi.yuyue_core.BookFormat.AUDIO || book.format == uniffi.yuyue_core.BookFormat.PODCAST) return emptyList()
         val slot = chapterStates.getOrPut(book.id) { mutableStateOf(null) }
         val current = slot.value
-        if (current != null && current.first == book.progress) return current.second
+        // Revisiting the same page can still advance chapter history.
+        val key = "${book.id}#${book.progress}#${book.furthestProgress}#${book.openedAt}"
+        if (current != null && current.first == key) return current.second
         val staleRows = current?.second.orEmpty()
-        val key = "${book.id}#${book.progress}"
         if (chapterLoadsInFlight.add(key)) {
             scope.launch(Dispatchers.IO) {
                 val detail = runCatching { core.book(book.id) }.getOrNull()
                 val rows = if (detail != null) {
-                    Chapters.rows(detail, runCatching { core.latestProgress(book.id) }.getOrNull()?.position)
+                    Chapters.rows(
+                        detail, runCatching { core.latestProgress(book.id) }.getOrNull()?.position,
+                        runCatching { core.furthestSection(book.id) }.getOrDefault(0u),
+                        furthestProgress = book.furthestProgress,
+                    )
                 } else {
                     emptyList()
                 }
                 withContext(Dispatchers.Main) {
                     chapterLoadsInFlight.remove(key)
-                    slot.value = book.progress to rows
+                    slot.value = key to rows
                 }
             }
         }

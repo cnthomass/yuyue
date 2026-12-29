@@ -2529,6 +2529,22 @@
         }
       }
     },
+    "%@声音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@聲音"
+          }
+        }
+      }
+    },
     "%@定时从" : {
       "localizations" : {
         "en" : {
@@ -16916,6 +16932,22 @@
         }
       }
     },
+    "不发送" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Do Not Send"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不傳送"
+          }
+        }
+      }
+    },
     "不发送，查问题会难一点" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -18822,6 +18854,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主力綜合模型"
+          }
+        }
+      }
+    },
+    "主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
           }
         }
       }
@@ -25563,6 +25611,22 @@
         }
       }
     },
+    "俄文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Russian"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "俄文書"
+          }
+        }
+      }
+    },
     "保存" : {
       "localizations" : {
         "en" : {
@@ -29369,6 +29433,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部節目"
+          }
+        }
+      }
+    },
+    "全部语言" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Languages"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部語言"
           }
         }
       }
@@ -38990,6 +39070,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回饋內容"
+          }
+        }
+      }
+    },
+    "反馈和截图会公开到 GitHub · 匿名提交不提供回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback and screenshots are published on GitHub · Anonymous, no replies"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回饋和截圖會公開到 GitHub · 匿名提交不提供回覆"
           }
         }
       }
@@ -67042,6 +67138,22 @@
         }
       }
     },
+    "德文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "German"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "德文書"
+          }
+        }
+      }
+    },
     "快" : {
       "localizations" : {
         "en" : {
@@ -68611,6 +68723,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "想讀 %lld"
+          }
+        }
+      }
+    },
+    "意文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Italian"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "義文書"
           }
         }
       }
@@ -80758,6 +80886,22 @@
         }
       }
     },
+    "日文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Japanese"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "日文書"
+          }
+        }
+      }
+    },
     "日文离线朗读需要先下载日文词典（约 107 MB）" : {
       "localizations" : {
         "en" : {
@@ -81447,6 +81591,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示名稱"
+          }
+        }
+      }
+    },
+    "显示名称（可选）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display Name (Optional)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示名稱（選填）"
           }
         }
       }
@@ -85630,6 +85790,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "朗讀或聽書時在 iPhone 靈動島與鎖屏顯示當前句、句序進度、上下句與 1 點調速"
+          }
+        }
+      }
+    },
+    "朗读指令" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instructions"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀指令"
           }
         }
       }
@@ -98931,6 +99107,22 @@
         }
       }
     },
+    "法文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "French"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "法文書"
+          }
+        }
+      }
+    },
     "波浪线" : {
       "localizations" : {
         "en" : {
@@ -100199,6 +100391,22 @@
         }
       }
     },
+    "添加语种" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Language"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增語種"
+          }
+        }
+      }
+    },
     "添加远程书库" : {
       "localizations" : {
         "en" : {
@@ -100227,6 +100435,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增遠端書庫…"
+          }
+        }
+      }
+    },
+    "添加音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增音色"
           }
         }
       }
@@ -118377,6 +118601,22 @@
         }
       }
     },
+    "自定义请求头（JSON，可选）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Headers (JSON, Optional)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂請求標頭（JSON，選填）"
+          }
+        }
+      }
+    },
     "自定义选词品牌圆点搜索引擎，支持 {q}、%s 与 @ 查询占位符" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -118438,6 +118678,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自訂音效"
+          }
+        }
+      }
+    },
+    "自定义音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自訂音色"
           }
         }
       }
@@ -120213,6 +120469,22 @@
         }
       }
     },
+    "葡文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Portuguese"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "葡文書"
+          }
+        }
+      }
+    },
     "蓝色" : {
       "localizations" : {
         "en" : {
@@ -120635,6 +120907,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "裝上**精做的聲音**後，「整本提前做好」和手機在讀的書會用大模型細做語氣，並為缺聲音的角色造專屬聲音卡，整章就緒後無感切換。"
+          }
+        }
+      }
+    },
+    "西文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spanish"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "西文書"
           }
         }
       }
@@ -123723,6 +124011,38 @@
         }
       }
     },
+    "语种" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語種"
+          }
+        }
+      }
+    },
+    "语种（留空表示多语言，如 ja / fr）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language (leave blank for multilingual, e.g. ja / fr)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語種（留空表示多語言，如 ja / fr）"
+          }
+        }
+      }
+    },
     "语言" : {
       "localizations" : {
         "en" : {
@@ -125880,6 +126200,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請求未能完成，請稍後重試"
+          }
+        }
+      }
+    },
+    "请求语言参数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Request Language"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請求語言參數"
           }
         }
       }
@@ -128838,6 +129174,22 @@
         }
       }
     },
+    "跟随当前书籍" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow Current Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟隨目前書籍"
+          }
+        }
+      }
+    },
     "跟随旁白" : {
       "localizations" : {
         "en" : {
@@ -131610,6 +131962,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回編輯"
+          }
+        }
+      }
+    },
+    "返回音频格式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Response Audio Format"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳回音訊格式"
           }
         }
       }
@@ -135035,6 +135403,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這則回饋僅開發者可見，不會公開。"
+          }
+        }
+      }
+    },
+    "这条反馈和截图会公开到 GitHub。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This feedback and any screenshots will be published on GitHub."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這條回饋和截圖會公開到 GitHub。"
           }
         }
       }
@@ -141461,6 +141845,22 @@
         }
       }
     },
+    "问题反馈与崩溃诊断：主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feedback & crash diagnostics: feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問題回饋與當機診斷：主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
+          }
+        }
+      }
+    },
     "问题反馈与崩溃诊断：主动提交的反馈和截图仅发给开发者，不会公开，也不收集邮箱；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
       "localizations" : {
         "en" : {
@@ -142072,6 +142472,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "附件沒傳上去，可能是沒網路。寫的都還在，連網後再點傳送。"
+          }
+        }
+      }
+    },
+    "附加 JSON 参数格式有误，需为 JSON 对象" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid extra JSON parameters: must be a JSON object."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附加 JSON 參數格式有誤，須為 JSON 物件"
+          }
+        }
+      }
+    },
+    "附加 JSON 参数（可选）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extra JSON Parameters (Optional)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附加 JSON 參數（選填）"
           }
         }
       }
@@ -143741,6 +144173,22 @@
         }
       }
     },
+    "韩文书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korean"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "韓文書"
+          }
+        }
+      }
+    },
     "音效" : {
       "localizations" : {
         "en" : {
@@ -144872,6 +145320,22 @@
         }
       }
     },
+    "高级参数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced Parameters"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進階參數"
+          }
+        }
+      }
+    },
     "鲁迅 · 《呐喊》" : {
       "localizations" : {
         "en" : {
@@ -145311,6 +145775,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設旁白"
+          }
+        }
+      }
+    },
+    "默认朗读指令（可选）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default Instructions (Optional)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設朗讀指令（選填）"
           }
         }
       }
@@ -145881,70 +146361,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "；群暉和 Nextcloud 填自己伺服器的位址，出門在外要用外網連得到的那個。"
-          }
-        }
-      }
-    },
-    "反馈和截图会公开到 GitHub · 匿名提交不提供回复" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Feedback and screenshots are published on GitHub · Anonymous, no replies"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "回饋和截圖會公開到 GitHub · 匿名提交不提供回覆"
-          }
-        }
-      }
-    },
-    "这条反馈和截图会公开到 GitHub。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This feedback and any screenshots will be published on GitHub."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這條回饋和截圖會公開到 GitHub。"
-          }
-        }
-      }
-    },
-    "主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
-          }
-        }
-      }
-    },
-    "问题反馈与崩溃诊断：主动提交的反馈和截图不收集邮箱，会公开到 GitHub；应用意外闪退时会在下次启动自动上报匿名崩溃堆栈和基础设备信息，用于排查修复，不关联个人身份。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Feedback & crash diagnostics: feedback and screenshots you submit never collect your email and will be published on GitHub. If the app crashes, anonymous crash logs and basic device info are sent on the next launch to help fix issues, never linked to your identity."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "問題回饋與當機診斷：主動提交的回饋和截圖不收集電子郵件，會公開到 GitHub；應用意外閃退時會在下次啟動自動上報匿名當機堆疊和基礎裝置資訊，用於排查修復，不關聯個人身份。"
           }
         }
       }

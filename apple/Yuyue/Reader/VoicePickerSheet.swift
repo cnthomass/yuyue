@@ -13,6 +13,7 @@ struct VoiceCatalogSections: View {
     var bookTitle: String? = nil
     /// Newly downloaded offline voice to highlight with a `刚下好` badge.
     var readyVoiceID: String? = nil
+    var allLanguages: Bool = false
     let onPreview: (any Voice) -> Void
     let onSelect: (any Voice) -> Void
     let onOpenClone: (_ existingID: String?, _ initialName: String) -> Void
@@ -23,7 +24,7 @@ struct VoiceCatalogSections: View {
     private let tint = YYTint.standard
 
     private var catalogKey: String {
-        "\(language)|\(bookID ?? "")|\(refreshTick)|\(String(describing: KokoroDownload.shared.phase))"
+        "\(language)|\(bookID ?? "")|\(allLanguages)|\(refreshTick)|\(String(describing: KokoroDownload.shared.phase))"
     }
 
     var body: some View {
@@ -79,7 +80,7 @@ struct VoiceCatalogSections: View {
                 ForEach(catalog.clones) { entry in
                     clonedRow(entry)
                 }
-                ForEach(catalog.bookCards.filter { $0.speaks(language) }, id: \.id) { cardVoice in
+                ForEach(allLanguages ? catalog.bookCards : catalog.bookCards.filter { $0.speaks(language) }, id: \.id) { cardVoice in
                     row(
                         voice: cardVoice,
                         badge: String(localized: "本书角色"),
@@ -141,11 +142,11 @@ struct VoiceCatalogSections: View {
         }
         .onAppear {
             if cachedCatalog == nil {
-                cachedCatalog = Voices.catalog(for: language, bookID: bookID)
+                cachedCatalog = Voices.catalog(for: language, bookID: bookID, allLanguages: allLanguages)
             }
         }
         .onChange(of: catalogKey) {
-            cachedCatalog = Voices.catalog(for: language, bookID: bookID)
+            cachedCatalog = Voices.catalog(for: language, bookID: bookID, allLanguages: allLanguages)
         }
         .onReceive(NotificationCenter.default.publisher(for: ClonedVoices.changed)) { _ in
             refreshTick &+= 1
@@ -421,8 +422,7 @@ struct VoicePickerSheet: View {
     let onClose: () -> Void
 
     static func sampleText(for tag: String) -> String {
-        if tag.lowercased().hasPrefix("zh") { return "你好，我来给你读这本书。" }
-        return "Hello, I'll read this book to you."
+        Voices.sampleText(tag)
     }
 
     private enum Route: Hashable {
@@ -432,6 +432,7 @@ struct VoicePickerSheet: View {
 
     @State private var path: [Route] = []
     @State private var currentID: String?
+    @State private var showAllLanguages = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -496,6 +497,27 @@ struct VoicePickerSheet: View {
                 .padding(.horizontal, YYUI.s(16))
                 .padding(.top, YYUI.sheetTop)
                 .padding(.bottom, YYUI.s(6))
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(YYMotion.quick) { showAllLanguages.toggle() }
+                } label: {
+                    HStack(spacing: YYUI.s(4)) {
+                        Image(systemName: showAllLanguages ? "globe" : "textformat")
+                            .font(YYUI.font(10.5, .medium))
+                        Text("全部语言")
+                            .font(YYUI.font(11.5, showAllLanguages ? .semibold : .medium))
+                    }
+                    .foregroundStyle(showAllLanguages ? YYTint.standard.accent : YYColor.t2)
+                    .padding(.horizontal, YYUI.s(10))
+                    .padding(.vertical, YYUI.s(5))
+                    .background(showAllLanguages ? YYTint.standard.accentSoft : YYColor.inset, in: Capsule())
+                    .overlay(Capsule().strokeBorder(showAllLanguages ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, YYUI.s(16))
+            .padding(.bottom, YYUI.s(6))
             YYPage {
                 #if os(iOS)
                 if let reset = resetAction {
@@ -532,6 +554,7 @@ struct VoicePickerSheet: View {
                     usedByLabel: usedByLabel,
                     bookTitle: sampleSource,
                     readyVoiceID: readyVoiceID,
+                    allLanguages: showAllLanguages,
                     onPreview: onPreview,
                     onSelect: { v in
                         currentID = v.id

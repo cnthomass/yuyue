@@ -215,6 +215,9 @@ fn run_scenario(path: &Path) {
             "assert_progress" => {
                 let core = &cores[step["device"].as_str().unwrap()];
                 let book = &vars[step["book"].as_str().unwrap()];
+                if let Some(expected) = step["furthest_section"].as_u64() {
+                    assert_eq!(core.furthest_section(book.clone()).unwrap() as u64, expected);
+                }
                 let kind = step["kind"].as_str().unwrap();
                 let got = match kind {
                     "own" => core.progress(book.clone()).unwrap(),

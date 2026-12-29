@@ -33,9 +33,121 @@ public sealed class BookRecordPageBuilder
     private bool _tocGridMode;
     private bool _tocExpanded;
     private readonly Dictionary<string, int> _sectionCountCache = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (float Progress, long? OpenedAt, int CurSection)> _curSectionCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (double Progress, double FurthestProgress, long? OpenedAt, int CurSection, int FurthestSection)> _curSectionCache = new(StringComparer.Ordinal);
     private readonly HashSet<string> _prefetchingBooks = new(StringComparer.Ordinal);
     private readonly List<BookSummary> _pendingPrefetchBooks = [];
+
+    internal enum ChapterRowStateKind { Unread, Current, Read }
+
+    internal readonly record struct ChapterRowItem(
+        int Id,
+        int Number,
+        string Title,
+        uint Section,
+        uint EndSection,
+        int Minutes,
+        ChapterRowStateKind State,
+        double CurrentFraction);
+
+    internal static ChapterRowItem[] ComputeChapterRows(BookDetail detail, Position? position, uint furthestSection)
+    {
+        var sections = detail.Sections;
+        uint first = detail.Start;
+        bool IsText(uint i) => i < sections.Length && sections[i].Kind == SectionKind.Text && sections[i].Linear;
+        string[] contentsPages = ["目录", "目次", "contents", "table of contents"];
+
+        var starts = new List<(string Title, uint Section)>();
+        foreach (var t in detail.Toc)
+        {
+            if (t.Depth != 0 || t.Section < first || !IsText(t.Section)) continue;
+            string trimmed = (t.Title ?? "").Trim();
+            if (contentsPages.Contains(trimmed.ToLowerInvariant())) continue;
+            if (!string.IsNullOrEmpty(detail.Summary.Title)
+                && trimmed.Contains(detail.Summary.Title, StringComparison.OrdinalIgnoreCase)
+                && trimmed.Length <= detail.Summary.Title.Length * 3)
+                continue;
+            starts.Add((t.Title ?? "", t.Section));
+        }
+
+        if (starts.Count < 2)
+        {
+            starts.Clear();
+            for (int i = 0; i < sections.Length; i++)
+            {
+                var s = sections[i];
+                if ((uint)i < first || !s.Linear || s.Kind != SectionKind.Text || s.Continued) continue;
+                starts.Add((string.IsNullOrWhiteSpace(s.Title) ? $"第 {i + 1} 节" : s.Title!, (uint)i));
+            }
+        }
+
+        if (starts.Count == 0 && sections.Length > 0)
+        {
+            for (int i = 0; i < sections.Length; i++)
+                starts.Add((string.IsNullOrWhiteSpace(sections[i].Title) ? $"第 {i + 1} 章" : sections[i].Title!, (uint)i));
+        }
+
+        var seen = new HashSet<uint>();
+        var deduped = starts
+            .OrderBy(x => x.Section)
+            .Where(x => seen.Add(x.Section))
+            .ToArray();
+
+        double[] units = sections.Select(s => (double)Math.Max(1u, s.Units)).ToArray();
+        double allUnits = Math.Max(1.0, units.Sum());
+        double minutesPerUnit = detail.Summary.ReadMinutes / allUnits;
+        int at = position is not null ? (int)position.Section : -1;
+        int furthest = Math.Max(at, (int)furthestSection);
+        double maxProgress = Math.Max(detail.Summary.Progress, detail.Summary.FurthestProgress);
+        bool isFinished = detail.Summary.Status == ReadingStatus.Finished;
+
+        var rows = new ChapterRowItem[deduped.Length];
+        for (int i = 0; i < deduped.Length; i++)
+        {
+            int from = (int)deduped[i].Section;
+            int to = i + 1 < deduped.Length ? (int)deduped[i + 1].Section : sections.Length;
+            if (to <= from) to = Math.Min(sections.Length, from + 1);
+            bool isLast = i == deduped.Length - 1;
+
+            double spanUnits = 0;
+            for (int s = from; s < to && s < units.Length; s++)
+                spanUnits += units[s];
+            spanUnits = Math.Max(1.0, spanUnits);
+
+            ChapterRowStateKind state;
+            double curFrac = 0;
+            if (isFinished || at >= to || (at < from && furthest >= to) || (isLast && maxProgress >= 0.985))
+            {
+                state = ChapterRowStateKind.Read;
+            }
+            else if (at >= from && position is not null)
+            {
+                double before = 0;
+                for (int s = from; s < at && s < units.Length; s++)
+                    before += units[s];
+                double inSec = at < sections.Length
+                    ? (double)position.Sentence / Math.Max(1u, sections[at].Sentences)
+                    : 0;
+                double atUnits = at < units.Length ? units[at] : 1.0;
+                curFrac = Math.Clamp((before + inSec * atUnits) / spanUnits, 0.0, 0.99);
+                state = ChapterRowStateKind.Current;
+            }
+            else
+            {
+                state = ChapterRowStateKind.Unread;
+            }
+
+            rows[i] = new ChapterRowItem(
+                Id: i,
+                Number: i + 1,
+                Title: deduped[i].Title,
+                Section: deduped[i].Section,
+                EndSection: (uint)to,
+                Minutes: Math.Max(1, (int)Math.Round(spanUnits * minutesPerUnit)),
+                State: state,
+                CurrentFraction: curFrac);
+        }
+        return rows;
+    }
 
     public BookRecordPageBuilder(UI.Shell.ILibraryHost shelf, LibraryService library)
     {
@@ -68,11 +180,11 @@ public sealed class BookRecordPageBuilder
     private void ScheduleChapterProgressPrefetch()
     {
         if (_pendingPrefetchBooks.Count == 0) return;
-        var batch = new List<(string Id, float Progress, long? OpenedAt, bool NeedSections)>();
+        var batch = new List<(string Id, double Progress, double FurthestProgress, long? OpenedAt, bool NeedSections)>();
         foreach (var b in _pendingPrefetchBooks)
         {
             if (!_prefetchingBooks.Add(b.Id)) continue;
-            batch.Add((b.Id, (float)b.Progress, b.OpenedAt, !_sectionCountCache.ContainsKey(b.Id)));
+            batch.Add((b.Id, b.Progress, b.FurthestProgress, b.OpenedAt, !_sectionCountCache.ContainsKey(b.Id)));
         }
         _pendingPrefetchBooks.Clear();
         if (batch.Count == 0) return;
@@ -81,7 +193,7 @@ public sealed class BookRecordPageBuilder
         var dq = _shelf.DispatcherQueue;
         _ = Task.Run(() =>
         {
-            var results = new List<(string Id, int? Sections, float Progress, long? OpenedAt, int CurSection)>(batch.Count);
+            var results = new List<(string Id, int? Sections, double Progress, double FurthestProgress, long? OpenedAt, int CurSection, int FurthestSection)>(batch.Count);
             foreach (var item in batch)
             {
                 try
@@ -94,7 +206,10 @@ public sealed class BookRecordPageBuilder
                     }
                     var prog = library.GetProgress(item.Id);
                     int curSec = prog is not null ? (int)prog.Position.Section : -1;
-                    results.Add((item.Id, secCount, item.Progress, item.OpenedAt, curSec));
+                    int furthestSec = curSec;
+                    try { furthestSec = Math.Max(curSec, (int)library.Core.FurthestSection(item.Id)); }
+                    catch { }
+                    results.Add((item.Id, secCount, item.Progress, item.FurthestProgress, item.OpenedAt, curSec, furthestSec));
                 }
                 catch { }
             }
@@ -113,7 +228,10 @@ public sealed class BookRecordPageBuilder
                     int clamped = r.CurSection >= 0
                         ? Math.Clamp(r.CurSection, 0, count - 1)
                         : (int)Math.Floor(r.Progress * count);
-                    _curSectionCache[r.Id] = (r.Progress, r.OpenedAt, clamped);
+                    int clampedFurthest = r.FurthestSection >= 0
+                        ? Math.Clamp(Math.Max(clamped, r.FurthestSection), 0, count - 1)
+                        : Math.Max(clamped, (int)Math.Floor(Math.Max(r.Progress, r.FurthestProgress) * count));
+                    _curSectionCache[r.Id] = (r.Progress, r.FurthestProgress, r.OpenedAt, clamped, clampedFurthest);
                     anyUpdated = true;
                 }
                 if (anyUpdated) _shelf.RefreshCurrentSubPage();
@@ -347,20 +465,25 @@ public sealed class BookRecordPageBuilder
         bool eink = _library.Prefs.GlobalEinkMode;
         int sectionCount = 1;
         int curSection = 0;
+        int furthestSection = 0;
+        double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
         if (!book.Record && book.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Markdown or BookFormat.Mobi)
         {
             bool hasCount = _sectionCountCache.TryGetValue(book.Id, out sectionCount);
             if (!hasCount) sectionCount = 1;
             bool hasCur = _curSectionCache.TryGetValue(book.Id, out var cachedSec)
-                && Math.Abs(cachedSec.Progress - book.Progress) < 0.0001f
+                && Math.Abs(cachedSec.Progress - book.Progress) < 0.0001
+                && Math.Abs(cachedSec.FurthestProgress - book.FurthestProgress) < 0.0001
                 && cachedSec.OpenedAt == book.OpenedAt;
             if (hasCur)
             {
                 curSection = Math.Clamp(cachedSec.CurSection, 0, sectionCount - 1);
+                furthestSection = Math.Clamp(Math.Max(curSection, cachedSec.FurthestSection), 0, sectionCount - 1);
             }
             else
             {
                 curSection = (int)Math.Floor(book.Progress * sectionCount);
+                furthestSection = Math.Max(curSection, (int)Math.Floor(displayProgress * sectionCount));
             }
             if (!hasCount || !hasCur)
                 _pendingPrefetchBooks.Add(book);
@@ -439,20 +562,20 @@ public sealed class BookRecordPageBuilder
             else
             {
                 var metaSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(0, 2, 0, 0) };
-                int pct = (int)Math.Round(book.Progress * 100);
+                int pct = (int)Math.Round(displayProgress * 100);
                 string lead = muted ? $"停在 {pct}%" : (sectionCount > 1 ? $"读到 第 {curSection + 1} 章" : (pct > 0 ? $"读到 {pct}%" : "刚开始"));
                 metaSp.Children.Add(new TextBlock { Text = lead, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, Foreground = ThemeHelper.Brush(muted ? p.T3 : p.T2) });
                 uint mins = book.Format == BookFormat.Audio ? book.ListenMinutes : book.ReadMinutes;
-                if (mins > 0 && book.Progress < 0.99)
+                if (mins > 0 && displayProgress < 0.99)
                 {
-                    int rem = Math.Max(1, (int)Math.Round(mins * (1.0 - book.Progress)));
+                    int rem = Math.Max(1, (int)Math.Round(mins * (1.0 - displayProgress)));
                     string remTxt = rem >= 60
                         ? (rem % 60 == 0 ? $"· 还剩 {rem / 60} 小时" : $"· 还剩 {rem / 60} 小时 {rem % 60} 分")
                         : $"· 还剩 {rem} 分";
                     metaSp.Children.Add(new TextBlock { Text = remTxt, FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
                 }
                 mid.Children.Add(metaSp);
-                mid.Children.Add(BuildChapterBar(sectionCount, curSection, book.Progress, muted ? p.T3 : tint.Fill, p));
+                mid.Children.Add(BuildChapterBar(sectionCount, curSection, furthestSection, displayProgress, muted ? p.T3 : tint.Fill, p));
             }
         }
         else if (book.Status == ReadingStatus.Finished)
@@ -630,7 +753,7 @@ public sealed class BookRecordPageBuilder
     /// <summary>
     /// 分章颗粒进度条（移植自 <c>BookRecord.swift ChapterBar</c> lines 967-1007）：按真实当前章与占比点亮 2..28 段分章小胶囊。
     /// </summary>
-    private static FrameworkElement BuildChapterBar(int chapters, int curSection, double progress, Color fillCol, YYPalette p)
+    private static FrameworkElement BuildChapterBar(int chapters, int curSection, int furthestSection, double progress, Color fillCol, YYPalette p)
     {
         double clamped = Math.Clamp(progress, 0, 1);
         int segs = Math.Clamp(chapters, 1, 28);
@@ -647,17 +770,21 @@ public sealed class BookRecordPageBuilder
         }
 
         var bar = new Grid { MaxWidth = 168, Height = 3.5, ColumnSpacing = 2, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 0) };
+        int reachSection = Math.Max(curSection, furthestSection);
         int activeBucket = chapters > 1
             ? Math.Clamp((int)Math.Floor((double)Math.Max(0, curSection) * segs / chapters), 0, segs - 1)
             : (int)Math.Floor(clamped * segs);
-        bool finished = clamped >= 0.995;
+        int furthestBucket = chapters > 1
+            ? Math.Clamp((int)Math.Floor((double)Math.Max(0, reachSection) * segs / chapters), 0, segs - 1)
+            : (int)Math.Floor(clamped * segs);
+        bool finished = clamped >= 0.985;
         Color halfCol = Color.FromArgb(145, fillCol.R, fillCol.G, fillCol.B);
         for (int i = 0; i < segs; i++)
         {
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Color segCol = finished || i < activeBucket
+            Color segCol = finished || i < furthestBucket
                 ? fillCol
-                : (i == activeBucket && clamped > 0.002 ? halfCol : p.Inset);
+                : ((i == activeBucket || i == furthestBucket) && clamped > 0.002 ? halfCol : p.Inset);
             var seg = new Border
             {
                 CornerRadius = new CornerRadius(1.5),
@@ -680,16 +807,17 @@ public sealed class BookRecordPageBuilder
             try { det = _library.GetBookDetail(book.Id); }
             catch { return; }
 
-            var items = det.Toc.Length > 0
-                ? det.Toc.Select(t => (t.Title, t.Section)).ToArray()
-                : det.Sections.Select((s, idx) => (Title: string.IsNullOrWhiteSpace(s.Title) ? L10n.T($"第 {idx + 1} 节") : s.Title!, Section: (uint)idx)).ToArray();
-
             var prog = _library.GetProgress(book.Id);
             uint curSec = prog?.Position.Section ?? 0;
+            uint cachedFurthest = _curSectionCache.TryGetValue(book.Id, out var cSec)
+                ? (uint)Math.Max((int)curSec, cSec.FurthestSection)
+                : curSec;
+            var rows = ComputeChapterRows(det, prog?.Position, cachedFurthest);
 
             const int chunkSize = 100;
             int curChunk = 0;
-            int curItemIdx = Array.FindIndex(items, it => it.Section >= curSec);
+            int curItemIdx = Array.FindIndex(rows, it => it.State == ChapterRowStateKind.Current);
+            if (curItemIdx < 0) curItemIdx = Array.FindIndex(rows, it => it.Section >= curSec);
             if (curItemIdx >= 0) curChunk = curItemIdx / chunkSize;
 
             var search = new TextBox { PlaceholderText = L10n.T("搜索章节号或章节名"), FontSize = 12, CornerRadius = new CornerRadius(8) };
@@ -699,7 +827,7 @@ public sealed class BookRecordPageBuilder
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = rangeRow,
-                Visibility = items.Length > chunkSize ? Visibility.Visible : Visibility.Collapsed,
+                Visibility = rows.Length > chunkSize ? Visibility.Visible : Visibility.Collapsed,
             };
             var listStack = new StackPanel { Spacing = 2 };
             var scroller = new ScrollViewer { MaxHeight = 320, Content = listStack };
@@ -709,16 +837,16 @@ public sealed class BookRecordPageBuilder
                 listStack.Children.Clear();
                 rangeRow.Children.Clear();
                 bool searching = !string.IsNullOrEmpty(q);
-                rangeScroll.Visibility = !searching && items.Length > chunkSize ? Visibility.Visible : Visibility.Collapsed;
+                rangeScroll.Visibility = !searching && rows.Length > chunkSize ? Visibility.Visible : Visibility.Collapsed;
 
-                if (!searching && items.Length > chunkSize)
+                if (!searching && rows.Length > chunkSize)
                 {
-                    int totalChunks = (items.Length + chunkSize - 1) / chunkSize;
+                    int totalChunks = (rows.Length + chunkSize - 1) / chunkSize;
                     for (int c = 0; c < totalChunks; c++)
                     {
                         int chunkIdx = c;
                         int a = c * chunkSize + 1;
-                        int bEnd = Math.Min(items.Length, (c + 1) * chunkSize);
+                        int bEnd = Math.Min(rows.Length, (c + 1) * chunkSize);
                         bool on = chunkIdx == curChunk;
                         var rb = new Button
                         {
@@ -740,21 +868,37 @@ public sealed class BookRecordPageBuilder
                 }
 
                 var shown = searching
-                    ? items.Where(it => NameMatcher.Matches(it.Title, q)).ToArray()
-                    : items.Skip(curChunk * chunkSize).Take(chunkSize).ToArray();
+                    ? rows.Where(it => NameMatcher.Matches(it.Title, q)).ToArray()
+                    : rows.Skip(curChunk * chunkSize).Take(chunkSize).ToArray();
 
-                foreach (var (title, sec) in shown)
+                foreach (var rowItem in shown)
                 {
-                    bool here = sec == curSec;
+                    bool here = rowItem.State == ChapterRowStateKind.Current;
+                    bool past = rowItem.State == ChapterRowStateKind.Read;
                     var r = new Grid { ColumnSpacing = 8 };
                     r.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     r.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    r.Children.Add(L10n.Skip(new TextBlock { Text = title, FontSize = 12.5, FontWeight = here ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, Foreground = ThemeHelper.Brush(here ? tint.Accent : p.T1), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
+                    r.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = rowItem.Title,
+                        FontSize = 12.5,
+                        FontWeight = here ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                        Foreground = ThemeHelper.Brush(here ? tint.Accent : (past ? p.T2 : p.T1)),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
                     if (here)
                     {
                         var hereTb = new TextBlock { Text = L10n.T("读到这"), FontSize = 10.5, Foreground = ThemeHelper.Brush(tint.Accent), VerticalAlignment = VerticalAlignment.Center };
                         Grid.SetColumn(hereTb, 1);
                         r.Children.Add(hereTb);
+                    }
+                    else if (past)
+                    {
+                        var doneIcon = YYIcons.Make("checkmark", 10, ThemeHelper.Brush(p.T3));
+                        doneIcon.VerticalAlignment = VerticalAlignment.Center;
+                        Grid.SetColumn(doneIcon, 1);
+                        r.Children.Add(doneIcon);
                     }
                     var b = new Button
                     {
@@ -767,7 +911,7 @@ public sealed class BookRecordPageBuilder
                         UseSystemFocusVisuals = false,
                         Content = r,
                     };
-                    uint target = sec;
+                    uint target = rowItem.Section;
                     b.Click += (_, _) => { flyout.Hide(); _shelf.TryOpenBook(book, section: target, sentence: 0); };
                     listStack.Children.Add(b);
                 }
@@ -780,6 +924,26 @@ public sealed class BookRecordPageBuilder
             host.Children.Add(scroller);
             Populate("");
             L10n.ApplyTree(host);
+
+            // Refresh furthest section off UI thread in case cache wasn't populated yet
+            var dq = _shelf.DispatcherQueue;
+            string bid = book.Id;
+            _ = Task.Run(() =>
+            {
+                try { return _library.Core.FurthestSection(bid); }
+                catch { return cachedFurthest; }
+            }).ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully) return;
+                uint fresh = Math.Max(curSec, t.Result);
+                if (fresh == cachedFurthest) return;
+                dq.TryEnqueue(() =>
+                {
+                    cachedFurthest = fresh;
+                    rows = ComputeChapterRows(det, prog?.Position, fresh);
+                    Populate(search.Text.Trim());
+                });
+            }, TaskScheduler.Default);
         };
         flyout.Content = host;
         return flyout;
@@ -1090,7 +1254,7 @@ public sealed class BookRecordPageBuilder
         switch (_subTab)
         {
             case "toc" when detail is not null:
-                page.Children.Add(BuildRecordTocTab(book, detail, curSection, p, tint));
+                page.Children.Add(BuildRecordTocTab(book, detail, prog?.Position, curSection, p, tint));
                 break;
             case "desc":
                 page.Children.Add(BuildRecordDescTab(book, p, tint, serif));
@@ -1109,18 +1273,55 @@ public sealed class BookRecordPageBuilder
         outerHost.Children.Add(page);
     }
 
-    private FrameworkElement BuildRecordTocTab(BookSummary book, BookDetail detail, uint curSection, YYPalette p, YYTintColors tint)
+    private FrameworkElement BuildRecordTocTab(BookSummary book, BookDetail detail, Position? position, uint curSection, YYPalette p, YYTintColors tint)
     {
         var wrap = new StackPanel { Spacing = 10 };
         var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
 
-        var items = detail.Toc.Length > 0
-            ? detail.Toc.Select((t, idx) => (Idx: idx, Title: t.Title, Section: t.Section)).ToArray()
-            : detail.Sections.Select((s, idx) => (Idx: idx, Title: string.IsNullOrWhiteSpace(s.Title) ? $"第 {idx + 1} 章" : s.Title!, Section: (uint)idx)).ToArray();
+        uint furthest = curSection;
+        bool hasCachedFurthest = _curSectionCache.TryGetValue(book.Id, out var cached)
+            && Math.Abs(cached.Progress - book.Progress) < 0.0001
+            && Math.Abs(cached.FurthestProgress - book.FurthestProgress) < 0.0001
+            && cached.OpenedAt == book.OpenedAt;
+        if (hasCachedFurthest)
+        {
+            furthest = (uint)Math.Max((int)curSection, cached.FurthestSection);
+        }
+        else if (_prefetchingBooks.Add(book.Id))
+        {
+            var lib = _library;
+            var dq = _shelf.DispatcherQueue;
+            string bid = book.Id;
+            int secCount = Math.Max(1, detail.Sections.Length);
+            double progVal = book.Progress;
+            double furthestProgVal = book.FurthestProgress;
+            long? openedAt = book.OpenedAt;
+            int curSecInt = (int)curSection;
+            _ = Task.Run(() =>
+            {
+                int fetched = curSecInt;
+                try { fetched = Math.Max(curSecInt, (int)lib.Core.FurthestSection(bid)); }
+                catch { }
+                dq.TryEnqueue(() =>
+                {
+                    _prefetchingBooks.Remove(bid);
+                    _sectionCountCache[bid] = secCount;
+                    int clampedFurthest = Math.Clamp(fetched, 0, secCount - 1);
+                    bool changed = !_curSectionCache.TryGetValue(bid, out var prev) || prev.FurthestSection != clampedFurthest;
+                    _curSectionCache[bid] = (progVal, furthestProgVal, openedAt, Math.Clamp(curSecInt, 0, secCount - 1), clampedFurthest);
+                    if (changed && OpenBookId == bid) _shelf.RefreshCurrentSubPage();
+                });
+            });
+        }
+
+        var items = ComputeChapterRows(detail, position, furthest);
 
         var head = new Grid();
-        int pct = (int)Math.Round(book.Progress * 100);
-        head.Children.Add(new TextBlock { Text = $"读到第 {curSection + 1} 章 · {pct}%", FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
+        double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
+        int pct = (int)Math.Round(displayProgress * 100);
+        int curChapterNum = Array.FindIndex(items, x => x.State == ChapterRowStateKind.Current);
+        int headChapDisplay = curChapterNum >= 0 ? items[curChapterNum].Number : (int)curSection + 1;
+        head.Children.Add(new TextBlock { Text = $"读到第 {headChapDisplay} 章 · {pct}%", FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
 
         var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (gridOn, icon, tip) in new[] { (false, "list", "列表"), (true, "grid-all", "格子") })
@@ -1157,8 +1358,8 @@ public sealed class BookRecordPageBuilder
             for (int i = 0; i < items.Length; i++)
             {
                 var it = items[i];
-                bool past = it.Section < curSection || book.Status == ReadingStatus.Finished;
-                bool cur = it.Section == curSection && book.Status != ReadingStatus.Finished;
+                bool past = it.State == ChapterRowStateKind.Read;
+                bool cur = it.State == ChapterRowStateKind.Current;
                 var cell = new Button
                 {
                     Width = 30,
@@ -1170,7 +1371,7 @@ public sealed class BookRecordPageBuilder
                     Foreground = ThemeHelper.Brush(cur ? Colors.White : (past ? tint.Accent : p.T3)),
                     Background = ThemeHelper.Brush(cur ? tint.Fill : (past ? tint.Soft : p.Inset)),
                     BorderThickness = new Thickness(0),
-                    Content = $"{i + 1}",
+                    Content = $"{it.Number}",
                 };
                 ToolTipService.SetToolTip(cell, it.Title);
                 uint sec = it.Section;
@@ -1191,8 +1392,8 @@ public sealed class BookRecordPageBuilder
         for (int i = 0; i < cap; i++)
         {
             var it = items[i];
-            bool past = it.Section < curSection || book.Status == ReadingStatus.Finished;
-            bool cur = it.Section == curSection && book.Status != ReadingStatus.Finished;
+            bool past = it.State == ChapterRowStateKind.Read;
+            bool cur = it.State == ChapterRowStateKind.Current;
 
             var row = new Grid { ColumnSpacing = 8, Height = 34 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
@@ -1206,7 +1407,7 @@ public sealed class BookRecordPageBuilder
             else if (past)
                 row.Children.Add(YYIcons.Make("checkmark", 10, ThemeHelper.Brush(p.T3)));
 
-            var idxTb = new TextBlock { Text = $"{i + 1:D2}", FontSize = 11, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center };
+            var idxTb = new TextBlock { Text = $"{it.Number:D2}", FontSize = 11, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(idxTb, 1);
             row.Children.Add(idxTb);
 
@@ -1238,7 +1439,8 @@ public sealed class BookRecordPageBuilder
             Grid.SetColumn(dots, 3);
             row.Children.Add(dots);
 
-            string rightLbl = cur ? $"读到 {pct}%" : (past ? "读过" : "");
+            int chapPct = (int)Math.Round(it.CurrentFraction * 100);
+            string rightLbl = cur ? $"读到 {chapPct}%" : (past ? "读过" : "");
             var rTb = new TextBlock { Text = rightLbl, FontSize = 11, Foreground = ThemeHelper.Brush(cur ? tint.Accent : p.T3), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(rTb, 4);
             row.Children.Add(rTb);

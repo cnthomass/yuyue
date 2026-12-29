@@ -18,7 +18,7 @@ Supported `op` values:
 - `assert_books`: `{ device, count?, first_id_ref? }`
 - `assert_sentences`: `{ device, book, section, min_count?, any_contains? }`
 - `save_progress`: `{ device, book, section, sentence }`
-- `assert_progress`: `{ device, book, kind: "own" | "latest", present, section?, sentence?, this_device?, min_fraction? }`
+- `assert_progress`: `{ device, book, kind: "own" | "latest", present, furthest_section?, section?, sentence?, this_device?, min_fraction? }`
 - `set_reader_settings`: `{ device, paper?, mode?, font?, font_size?, compress? }`
 - `assert_reader_settings`: `{ device, paper?, mode?, font?, font_size?, compress? }`
 - `set_book_reader_settings`: `{ device, book, clear?: bool, paper?, font_size? }`

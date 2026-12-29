@@ -1,5 +1,7 @@
 package app.yuyue.shelf
 
+import app.yuyue.library.effectiveProgress
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -347,7 +349,7 @@ private fun Standing(book: BookSummary, rows: List<ChapterRow>, current: Chapter
                 }, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(book.percent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t2, style = YY.tnum, modifier = Modifier.padding(start = 4.dp))
             }
-            ChapterBar(rows, book.progress, Modifier.padding(top = 6.dp))
+            ChapterBar(rows, book.effectiveProgress, Modifier.padding(top = 6.dp))
         }
     }
 }
@@ -380,7 +382,7 @@ private fun Bottom(
     statusMenu: @Composable () -> Unit,
 ) {
     val left = if (book.record) "" else when (book.status) {
-        ReadingStatus.READING, ReadingStatus.PAUSED, ReadingStatus.DROPPED -> if (book.progress > 0) book.remaining else ""
+        ReadingStatus.READING, ReadingStatus.PAUSED, ReadingStatus.DROPPED -> if (book.effectiveProgress > 0) book.remaining else ""
         ReadingStatus.WANT -> t("%@ 加入", agoText(book.addedAt))
         ReadingStatus.FINISHED -> ""
     }

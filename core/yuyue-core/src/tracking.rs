@@ -216,6 +216,9 @@ mod tests {
         let done = find(&core, &b.id);
         assert_eq!(done.status, ReadingStatus::Finished);
         assert!(done.finished_at.is_some());
+        core.save_progress(b.id.clone(), crate::api::Position { section: 0, sentence: 0 }).unwrap();
+        let revisited = find(&core, &b.id);
+        assert_eq!((revisited.status, revisited.finished_at), (ReadingStatus::Finished, done.finished_at));
         core.set_status(b.id.clone(), ReadingStatus::Dropped).unwrap();
         let dropped = find(&core, &b.id);
         assert_eq!((dropped.status, dropped.finished_at), (ReadingStatus::Dropped, None));

@@ -44,6 +44,7 @@ struct MacVoicePickerPanel: View {
 
     @State private var query = ""
     @State private var sex: Sex = .all
+    @State private var showAllLanguages = false
     @State private var focus: Section?
     @State private var hovered: String?
     @State private var hoverBack = false
@@ -68,7 +69,7 @@ struct MacVoicePickerPanel: View {
         let clone: ClonedEntry?
     }
 
-    private var catalogKey: String { "\(language)|\(bookID ?? "")|\(refreshTick)" }
+    private var catalogKey: String { "\(language)|\(bookID ?? "")|\(showAllLanguages)|\(refreshTick)" }
 
     var body: some View {
         let catalog = cachedCatalog ?? Voices.Catalog(recommended: nil, clones: [], bookCards: [], cloud: [], system: [])
@@ -93,11 +94,11 @@ struct MacVoicePickerPanel: View {
         }
         .onAppear {
             if cachedCatalog == nil {
-                cachedCatalog = Voices.catalog(for: language, bookID: bookID)
+                cachedCatalog = Voices.catalog(for: language, bookID: bookID, allLanguages: showAllLanguages)
             }
         }
         .onChange(of: catalogKey) {
-            cachedCatalog = Voices.catalog(for: language, bookID: bookID)
+            cachedCatalog = Voices.catalog(for: language, bookID: bookID, allLanguages: showAllLanguages)
         }
         .onDisappear { hoverPreview?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: ClonedVoices.changed)) { _ in refreshTick &+= 1 }
@@ -158,6 +159,18 @@ struct MacVoicePickerPanel: View {
                 .textFieldStyle(.plain)
                 .font(.yy(size: 14))
                 .foregroundStyle(YYColor.t1)
+            Button {
+                withAnimation(YYMotion.quick) { showAllLanguages.toggle() }
+            } label: {
+                Text("全部语言")
+                    .font(.yy(size: 12, weight: showAllLanguages ? .semibold : .regular))
+                    .foregroundStyle(showAllLanguages ? tint.accent : YYColor.t2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(showAllLanguages ? tint.accentSoft : YYColor.inset, in: Capsule())
+                    .overlay(Capsule().strokeBorder(showAllLanguages ? tint.accent.opacity(0.35) : .clear, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
             HStack(spacing: 2) {
                 ForEach(Sex.allCases, id: \.self) { s in
                     let on = sex == s

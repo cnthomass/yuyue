@@ -658,7 +658,13 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     /** Reads `language` with another voice from now on, starting the sentence again in it. */
     fun choose(voice: BookVoice, language: String) {
-        saveVoicePreference(language, voice.id, notify = false)
+        val bookOverrideKey = "player.bookVoice.${detail.summary.id}"
+        if (voice.speaks(language)) {
+            Prefs.set(bookOverrideKey, null)
+            saveVoicePreference(language, voice.id, notify = false)
+        } else {
+            Prefs.set(bookOverrideKey, voice.id)
+        }
         readyOfflineVoice = null
         invalidateRenderedSpeech()
         val cacheKey = canonicalLanguage(language).ifEmpty { language }
@@ -1819,7 +1825,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private suspend fun voice(language: String): BookVoice? {
         val cacheKey = canonicalLanguage(language).ifEmpty { language }
         if (voices.containsKey(cacheKey)) return voices[cacheKey]
-        val chosen = savedVoiceId(language).takeIf { it.isNotEmpty() }
+        val bookOverride = Prefs.string("player.bookVoice.${detail.summary.id}").takeIf { it.isNotEmpty() }
+            ?.let { Voices.find(it, detail.summary.id) }
+        val chosen = bookOverride ?: savedVoiceId(language).takeIf { it.isNotEmpty() }
             ?.let { Voices.find(it, detail.summary.id) }
             ?.takeIf { it.speaks(language) }
         val v = chosen ?: Voices.best(language)
@@ -1845,6 +1853,14 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private suspend fun resolveVoiceForPlayback(language: String): BookVoice? {
         val cacheKey = canonicalLanguage(language).ifEmpty { language }
         if (voices.containsKey(cacheKey)) return voices[cacheKey]
+        val bookOverride = Prefs.string("player.bookVoice.${detail.summary.id}")
+        if (bookOverride.isNotEmpty()) {
+            val picked = Voices.find(bookOverride, detail.summary.id)
+            if (picked != null) {
+                voices[cacheKey] = picked
+                return picked
+            }
+        }
         val saved = savedVoiceId(language)
         if (saved.isNotEmpty()) {
             val chosen = Voices.find(saved, detail.summary.id)

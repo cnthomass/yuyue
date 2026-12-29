@@ -136,6 +136,8 @@ public sealed class ConformanceTests
                     {
                         var core = cores[step.GetProperty("device").GetString()!];
                         string bookId = vars[step.GetProperty("book").GetString()!];
+                        if (step.TryGetProperty("furthest_section", out var furthest))
+                            Assert.Equal(furthest.GetUInt32(), core.FurthestSection(bookId));
                         string kind = step.GetProperty("kind").GetString()!;
                         var got = kind == "own" ? core.Progress(bookId) : core.LatestProgress(bookId);
                         bool present = step.GetProperty("present").GetBoolean();

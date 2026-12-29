@@ -102,6 +102,21 @@ extension ReaderModel {
         }?.id ?? chapters.first(where: { $0.item.section == section })?.id
     }
 
+    /// Whether a chapter has already been passed — monotonically using the furthest reached section
+    /// so flipping back to earlier chapters does not clear their read state.
+    func isChapterPast(_ chapter: TocChapter, currentID: Int?, in chapters: [TocChapter]) -> Bool {
+        if let currentID, currentID == chapter.id { return false }
+        if detail?.summary.status == .finished { return true }
+        if let currentID, currentID > chapter.id { return true }
+        let reach = max(section ?? 0, furthestSection)
+        if Int(reach) >= chapter.sections.upperBound { return true }
+        if let last = chapters.last, last.id == chapter.id,
+           let furthest = detail?.summary.furthestProgress, furthest >= 0.985 {
+            return true
+        }
+        return false
+    }
+
     /// About how long the chapter takes to read.
     func minutes(of chapter: TocChapter) -> Int {
         chapter.sections.reduce(0) { $0 + minutes(of: $1) }
