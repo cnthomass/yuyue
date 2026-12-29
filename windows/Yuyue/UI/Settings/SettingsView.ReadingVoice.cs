@@ -1684,6 +1684,50 @@ public sealed partial class SettingsView
 
     private void UpdateVoiceModelCards()
     {
+        if (_pokkaCard is not null && _pokkaBtn is not null)
+        {
+            var selTier = _library.Pokka.PreferredTier;
+            bool isStd = selTier == PokkaTier.Standard;
+            bool selOk = _library.Pokka.IsInstalled(selTier);
+            bool anyOk = _library.Pokka.IsAnyInstalled;
+            bool dlThis = _library.Pokka.IsDownloading(selTier);
+            bool dlOther = _library.Pokka.State == PokkaStateKind.Downloading && !dlThis;
+            bool fail = _library.Pokka.State == PokkaStateKind.Failed;
+            var desiredPokkaStyle = (Style)Application.Current.Resources[(selOk || dlThis || dlOther) ? "YYFluentButtonStyle" : "YYFluentAccentButtonStyle"];
+            if (!ReferenceEquals(_pokkaBtn.Style, desiredPokkaStyle))
+                _pokkaBtn.Style = desiredPokkaStyle;
+
+            int pokkaTotal = _library.Pokka.GetAllSpeakers(selTier).Count;
+            if (pokkaTotal <= 0) pokkaTotal = isStd ? 40 : 30;
+            string sizeLabel = isStd ? "497 MB" : "162 MB";
+            _pokkaBtn.Visibility = selOk ? Visibility.Collapsed : Visibility.Visible;
+            _pokkaBtn.Content = dlThis
+                ? $"{L10n.T("下载中")} {(int)Math.Round(_library.Pokka.DownloadProgress * 100)}%"
+                : dlOther
+                    ? L10n.T("另一档位下载中…")
+                    : fail
+                        ? L10n.Tr($"重试下载（{sizeLabel}）", $"Retry ({sizeLabel})")
+                        : L10n.Tr($"下载离线模型（{sizeLabel}）", $"Download Offline Model ({sizeLabel})");
+            _pokkaBtn.IsEnabled = !selOk && !dlThis && !dlOther;
+            if (_pokkaListenBtn is not null)
+                _pokkaListenBtn.Visibility = anyOk ? Visibility.Visible : Visibility.Collapsed;
+            if (_pokkaCancelBtn is not null)
+                _pokkaCancelBtn.Visibility = dlThis ? Visibility.Visible : Visibility.Collapsed;
+            if (_pokkaRemoveBtn is not null)
+                _pokkaRemoveBtn.Visibility = selOk ? Visibility.Visible : Visibility.Collapsed;
+
+            string computeSuffix = _library.Pokka.LastCompute == PokkaCompute.Cuda ? " · CUDA" : "";
+            _pokkaCard.Description = selOk
+                ? (isStd
+                    ? L10n.Tr($"已就绪 · 25 语（含粤语）{pokkaTotal} 个离线音色，支持本地音色克隆{computeSuffix}", $"Ready · {pokkaTotal} offline voices across 25 languages (incl. Cantonese), with local voice cloning{computeSuffix}")
+                    : L10n.Tr($"已就绪 · 15 语 {pokkaTotal} 个离线音色，支持本地音色克隆{computeSuffix}", $"Ready · {pokkaTotal} offline voices across 15 languages, with local voice cloning{computeSuffix}"))
+                : (dlThis || dlOther || fail) && !string.IsNullOrWhiteSpace(_library.Pokka.StatusMessage)
+                    ? _library.Pokka.StatusMessage
+                    : (isStd
+                        ? L10n.T("25 语 40 个离线音色（含粤语 · 约 497 MB），支持免逐字稿本地音色克隆")
+                        : L10n.T("15 语 30 个离线音色（中/英/日/韩/法/德/西/俄等 · 约 162 MB），支持免逐字稿本地音色克隆"));
+        }
+
         if (_neuTtsCard is not null && _neuTtsBtn is not null)
         {
             bool unsupported = !NeuTtsVoiceModel.RuntimeAvailable() || _library.NeuTts.State == NeuTtsStateKind.Unsupported;
@@ -1825,6 +1869,17 @@ public sealed partial class SettingsView
 
         if (_storageModelsCard is not null)
         {
+            bool pokkaMini = _library.Pokka.IsInstalled(PokkaTier.Mini);
+            bool pokkaStd = _library.Pokka.IsInstalled(PokkaTier.Standard);
+            string pokkaStatus = (pokkaMini, pokkaStd) switch
+            {
+                (true, true) => "已安装（精简版 + 标准版，约 659 MB）",
+                (false, true) => "已安装（标准版，约 497 MB）",
+                (true, false) => "已安装（精简版，约 162 MB）",
+                _ => _library.Pokka.State == PokkaStateKind.Downloading
+                    ? $"下载中 {(int)Math.Round(_library.Pokka.DownloadProgress * 100)}%"
+                    : "未下载",
+            };
             string neuStatus = _library.NeuTts.IsInstalled
                 ? "已安装（67 MB）"
                 : _library.NeuTts.State == NeuTtsStateKind.Downloading
@@ -1844,7 +1899,7 @@ public sealed partial class SettingsView
                 : Speech.CohereListener.State == Speech.CohereStateKind.Downloading
                     ? $"下载中 {(int)Math.Round(Speech.CohereListener.DownloadProgress * 100)}%"
                     : "未下载";
-            _storageModelsCard.Description = $"NeuTTS 离线语音：{neuStatus} · Kokoro 离线语音：{kokoroStatus} · Cohere 2.0 识别：{cohereStatus}";
+            _storageModelsCard.Description = $"Pokka 离线语音：{pokkaStatus} · NeuTTS 离线语音：{neuStatus} · Kokoro 离线语音：{kokoroStatus} · Cohere 2.0 识别：{cohereStatus}";
         }
     }
 
@@ -1867,22 +1922,26 @@ public sealed partial class SettingsView
                 string? brand = hit.Kind == SpeechVoiceKind.Cloud && CloudVoiceService.TryParseFullId(hit.Id, out var cp, out _)
                     ? CloudVoiceEntry.ProviderKey(cp)
                     : null;
-                string srcKey = hit.Kind == SpeechVoiceKind.NeuTts
-                    ? "neutts"
-                    : hit.Kind is SpeechVoiceKind.Kokoro or SpeechVoiceKind.BuiltinCard or SpeechVoiceKind.BookCard
-                        ? "kokoro"
-                        : hit.Kind == SpeechVoiceKind.ClonedCard
-                            ? "cloned"
-                            : brand is not null ? $"cloud.{brand}" : "system";
+                string srcKey = hit.Kind == SpeechVoiceKind.Pokka
+                    ? "pokka"
+                    : hit.Kind == SpeechVoiceKind.NeuTts
+                        ? "neutts"
+                        : hit.Kind is SpeechVoiceKind.Kokoro or SpeechVoiceKind.BuiltinCard or SpeechVoiceKind.BookCard
+                            ? "kokoro"
+                            : hit.Kind == SpeechVoiceKind.ClonedCard
+                                ? "cloned"
+                                : brand is not null ? $"cloud.{brand}" : "system";
                 string glyph = hit.Kind == SpeechVoiceKind.ClonedCard ? "mic" : (brand is not null ? "cloud" : "wave");
                 return (hit.Label.TrimStart('✦', '☁', ' '), brand, glyph, hit.Id, srcKey);
             }
         }
 
-        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: NeuTTS -> Kokoro -> Free -> Edge -> System
+        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: Pokka -> NeuTTS -> Kokoro -> Free -> Edge -> System
         string lang = language ?? (isEnglish ? "en" : "zh-Hans");
         string normalizedLang = DevicePrefs.VoiceLanguage(lang);
         bool isEnLang = normalizedLang == "en";
+        if (_library.Pokka.IsReadyToSpeak && _library.Pokka.DefaultNarrator(lang) is { } pDef)
+            return ($"{L10n.T("自动")} · {pDef.Name}（Pokka 离线）", null, "wave", pDef.Id, "pokka");
         if (_library.NeuTts.IsReadyToSpeak && _library.NeuTts.DefaultNarrator(lang) is { } nDef)
             return ($"{L10n.T("自动")} · {nDef.Name}（NeuTTS 离线）", null, "wave", nDef.Id, "neutts");
         if (_library.Kokoro.IsInstalled && _library.Kokoro.DefaultNarrator(lang) is { } kDef)
@@ -2319,6 +2378,92 @@ public sealed partial class SettingsView
                 initialSourceFilter: sourceKey);
         }
 
+        // Pokka 1.1 offline multilingual neural voice & local voice cloning source card
+        var pokkaActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var pokkaListenBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = L10n.T("试听音色"),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaListenBtn, "yy.settings.pokka.audition");
+        pokkaListenBtn.Click += async (_, _) => await OpenSourceAuditionAsync("pokka", L10n.T("Pokka 离线语音"));
+        var pokkaBtn = new Button();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaBtn, "yy.settings.pokka.download");
+        pokkaBtn.Click += (_, _) =>
+        {
+            _ = _library.Pokka.DownloadAsync(_library.Pokka.PreferredTier);
+            _ownerWindow.ShowToast("正在后台下载 Pokka 离线语音…");
+            UpdateVoiceModelCards();
+        };
+        var pokkaCancelBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("取消"),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaCancelBtn, "yy.settings.pokka.cancel");
+        pokkaCancelBtn.Click += (_, _) =>
+        {
+            _library.Pokka.CancelDownload();
+            UpdateVoiceModelCards();
+        };
+        var pokkaRemoveBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = L10n.T("清理"),
+            Foreground = ThemeHelper.Brush(pVoice.Danger),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaRemoveBtn, "yy.settings.pokka.remove");
+        pokkaRemoveBtn.Click += (_, _) =>
+        {
+            _library.Pokka.DeleteInstalledModel(_library.Pokka.PreferredTier);
+            ShowSettingsSavedToast("已移除 Pokka 离线语音模型");
+            RenderActivePage();
+        };
+        pokkaActs.Children.Add(pokkaListenBtn);
+        pokkaActs.Children.Add(pokkaBtn);
+        pokkaActs.Children.Add(pokkaCancelBtn);
+        pokkaActs.Children.Add(pokkaRemoveBtn);
+
+        var pokkaCard = new FluentSettingsCard(
+            "Pokka 离线语音",
+            "15 语 30 个离线音色（中/英/日/韩/法/德/西/俄等 · 约 162 MB），支持免逐字稿本地音色克隆",
+            "wave",
+            pokkaActs,
+            onClick: null,
+            dark: dark);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaCard, "yy.settings.pokka.card");
+
+        var pokkaTierSeg = YYChrome.MakeSegmentedBar(
+            [
+                ("mini", "精简版（Mini · 约 162 MB · 15 语）"),
+                ("standard", "标准版（约 497 MB · 25 语含粤语）"),
+            ],
+            PokkaVoiceModel.TierKey(_library.Pokka.PreferredTier),
+            s =>
+            {
+                _library.Pokka.SetPreferredTier(PokkaVoiceModel.ParseTier(s));
+                RenderActivePage();
+            },
+            dark,
+            fontSize: 11.5,
+            height: 28);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaTierSeg, "yy.settings.pokka.tier");
+        pokkaCard.SetBelow(pokkaTierSeg);
+
+        _pokkaCard = pokkaCard;
+        _pokkaBtn = pokkaBtn;
+        _pokkaListenBtn = pokkaListenBtn;
+        _pokkaCancelBtn = pokkaCancelBtn;
+        _pokkaRemoveBtn = pokkaRemoveBtn;
+        PageBodyStack.Children.Add(pokkaCard);
+
         // NeuTTS Mini 1 offline 9-language neural voice source card
         var neuTtsActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var neuTtsListenBtn = new Button
@@ -2527,7 +2672,10 @@ public sealed partial class SettingsView
                 if (RootGrid.XamlRoot is { } xr)
                     await VoiceCloneAndDramaDialogs.ShowClonedCardDetailDialogAsync(_ownerWindow, xr, _library, vcCap.Id, () => RenderActivePage());
             };
-            PageBodyStack.Children.Add(new FluentSettingsCard(vcCap.Name, string.IsNullOrWhiteSpace(vcCap.Description) ? vcCap.Lang : vcCap.Description, "wave", detBtn, dark: dark));
+            string cardDesc = PokkaEngineHost.HasLocalPokkaVoice(_library.DataDir, vcCap.Id)
+                ? L10n.T("Pokka 本地离线音色已就绪")
+                : (string.IsNullOrWhiteSpace(vcCap.Description) ? vcCap.Lang : vcCap.Description);
+            PageBodyStack.Children.Add(new FluentSettingsCard(vcCap.Name, cardDesc, "wave", detBtn, dark: dark));
         }
 
         // 3.5 Offline ASR (Cohere Transcribe 2.0 Nano/Full + Silero VAD + Sortformer Diarize)

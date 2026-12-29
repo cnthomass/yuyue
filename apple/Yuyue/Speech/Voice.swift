@@ -152,6 +152,9 @@ enum Voices {
         let recommended: RecommendedState?
         var readyList: [any Voice] = []
         if allLanguages {
+            if let activeTier = PokkaModel.activeTier {
+                readyList += PokkaModel.allSpeakers(tier: activeTier).map { PokkaVoice(spec: $0) }
+            }
             if NeuTtsModel.isReadyToSpeak {
                 readyList += NeuTtsModel.allSpeakers().map { NeuTtsVoice(spec: $0) }
             }
@@ -160,6 +163,9 @@ enum Voices {
                 readyList += KokoroModel.builtinVoices(for: "en")
             }
         } else {
+            if let activeTier = PokkaModel.activeTier, PokkaModel.supportsLanguage(tag, tier: activeTier) {
+                readyList += PokkaModel.builtinVoices(for: tag, tier: activeTier)
+            }
             if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(tag) {
                 readyList += NeuTtsModel.builtinVoices(for: tag)
             }
@@ -169,9 +175,9 @@ enum Voices {
         }
         if !readyList.isEmpty {
             recommended = .ready(readyList)
-        } else if !allLanguages && !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) {
+        } else if !allLanguages && !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) && !PokkaModel.supportsLanguage(tag) {
             recommended = nil
-        } else if KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported {
+        } else if KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported && PokkaModel.deviceUnsupported {
             recommended = .unsupported
         } else {
             recommended = .needsDownload
@@ -227,6 +233,9 @@ enum Voices {
     }
 
     static func find(_ id: String, bookID: String?) -> (any Voice)? {
+        if id.hasPrefix("pokka.") {
+            return PokkaModel.find(id)
+        }
         if id.hasPrefix("neutts.") {
             return NeuTtsModel.find(id)
         }
@@ -342,6 +351,8 @@ enum Voices {
         PreviewState.shared.began(voice.id, seconds: nil)
         let lang = language
             ?? (voice as? CloudVoice)?.language
+            ?? (voice as? PokkaVoice)?.spec.lang
+            ?? (voice as? PokkaClonedVoice)?.voiceLang
             ?? (voice as? NeuTtsVoice)?.spec.lang
             ?? (voice as? NeuTtsClonedVoice)?.voiceLang
             ?? (voice as? KokoroVoice)?.speaker.lang

@@ -143,6 +143,7 @@ public sealed class DevicePrefs
     public double SpeechRate { get; set; } = 1.0;
     public string AsrEngine { get; set; } = "cohere"; // legacy JSON field kept for prefs compatibility
     public string AsrModelTier { get; set; } = "nano"; // nano | full
+    public string PokkaModelTier { get; set; } = "mini"; // mini | standard
     public bool AsrCleanMode { get; set; } = true;
     public bool AsrDiarizeEnabled { get; set; } = true;
     public HashSet<string> BookListenCustomVolumeBooks { get; set; } = new();
@@ -692,6 +693,7 @@ public sealed class LibraryService : IDisposable
     public CompanionUsageLedger Usage { get; }
     public CompanionClient Companion { get; }
     public BuiltInEcdict Ecdict { get; }
+    public PokkaVoiceModel Pokka { get; }
     public NeuTtsVoiceModel NeuTts { get; }
     public KokoroVoiceModel Kokoro { get; }
     public LiveVoiceModel LiveVoice { get; }
@@ -751,6 +753,19 @@ public sealed class LibraryService : IDisposable
         Analytics = new AirTrafficClient(Prefs, SavePrefs);
         Usage = new CompanionUsageLedger(DataDir, () => Prefs.AiDailyLlmTokenCap, () => Prefs.AiDailyTtsCharCap);
         Ecdict = new BuiltInEcdict();
+        Pokka = new PokkaVoiceModel(
+            DataDir,
+            getPreferredTier: () => PokkaVoiceModel.ParseTier(Prefs.PokkaModelTier),
+            setPreferredTier: tier =>
+            {
+                Prefs.PokkaModelTier = PokkaVoiceModel.TierKey(tier);
+                SavePrefs();
+            },
+            applyPendingVoice: (langKey, vid) =>
+            {
+                Prefs.SetVoiceForLanguage(langKey, vid);
+                SavePrefs();
+            });
         NeuTts = new NeuTtsVoiceModel(DataDir, (langKey, vid) =>
         {
             Prefs.SetVoiceForLanguage(langKey, vid);
@@ -1293,6 +1308,8 @@ public sealed class LibraryService : IDisposable
             _prefsDebounceTimer = null;
         }
         try { Analytics.Dispose(); } catch { }
+        Pokka.CancelDownload();
+        PokkaEngineHost.Instance.CloseSession();
         NeuTts.CancelDownload();
         NeuTtsEngineHost.Instance.CloseSession();
         Kokoro.CancelDownload();

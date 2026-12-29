@@ -118,7 +118,8 @@ import kotlin.math.sin
 // and each cloud; one opened, its voices as voice messages that each say the line you sent. Tapping
 // one plays it; 选择 beside it makes it read that kind of book. The one reading is pinned on top.
 
-/** Neural local NeuTTS/Kokoro/Cloned voices, system voices, or one of the clouds. */
+/** Neural local Pokka/NeuTTS/Kokoro/Cloned voices, system voices, or one of the clouds. */
+private const val POKKA = "pokka"
 private const val NEUTTS = "neutts"
 private const val NEURAL = "neural"
 private const val SYSTEM = "system"
@@ -126,6 +127,7 @@ private const val SYSTEM = "system"
 private fun cloud(id: String) = CloudVoice.Provider.entries.firstOrNull { it.key == id }
 
 internal fun voiceSourceTitle(id: String) = when (id) {
+    POKKA -> t("Pokka 离线语音")
     NEUTTS -> t("NeuTTS 离线语音")
     NEURAL -> t("Kokoro 离线语音")
     SYSTEM -> t("本机 · 系统语音")
@@ -204,6 +206,7 @@ private val CloudVoice.Provider.keyPage: String
     }
 
 private fun sourceOf(v: BookVoice): String = when (v) {
+    is app.yuyue.speech.PokkaVoice, is app.yuyue.speech.PokkaClonedVoice -> POKKA
     is app.yuyue.speech.NeuTtsVoice -> NEUTTS
     is CloudVoice -> v.provider.key
     is SystemVoice -> SYSTEM
@@ -264,6 +267,10 @@ private enum class VoiceBook(val tag: String) {
             return entries.filter { b ->
                 b in defaultBooks || b.tag in extraTags || (Prefs.isReady && Prefs.string(b.key).isNotEmpty())
             }
+        }
+
+        fun displayedReadBooks(): List<VoiceBook> = entries.filter { b ->
+            b == ZH || b == EN || (Prefs.isReady && Prefs.string(b.key).isNotEmpty())
         }
 
         fun addExtraLanguage(book: VoiceBook) {
@@ -390,6 +397,15 @@ private object ListeningFocus {
 @Composable
 private fun SourceTile(id: String, size: Float = 26f) {
     ServiceTile(size) {
+        if (id == POKKA) {
+            Box(
+                Modifier.size(YY.s(size * 0.64f)).background(Color(0xFF4F46E5), RoundedCornerShape(YY.s(size * 0.16f))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.waveform, null, tint = Color.White, modifier = Modifier.size(YY.s(size * 0.42f)))
+            }
+            return@ServiceTile
+        }
         if (id == NEUTTS) {
             Box(
                 Modifier.size(YY.s(size * 0.64f)).background(Color(0xFF1D4ED8), RoundedCornerShape(YY.s(size * 0.16f))),
@@ -464,6 +480,11 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val pokkaStateKey = Triple(
+        app.yuyue.speech.PokkaModel.miniState::class,
+        app.yuyue.speech.PokkaModel.standardState::class,
+        app.yuyue.speech.PokkaModel.preferredTier,
+    )
     var rate by rememberPref(Player.RATE_KEY, 1f)
     val zh by rememberPref(VoiceBook.ZH.key, "")
     val en by rememberPref(VoiceBook.EN.key, "")
@@ -473,6 +494,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var highlightOpen by remember { mutableStateOf(false) }
     var highlightTick by remember { mutableIntStateOf(0) }
+    var pokkaCount by remember { mutableIntStateOf(0) }
     var neuTtsCount by remember { mutableIntStateOf(0) }
     var neuralCount by remember { mutableIntStateOf(0) }
     var systemCount by remember { mutableIntStateOf(0) }
@@ -489,24 +511,27 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(zh, en, ja, fr, extraLangs, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(zh, en, ja, fr, extraLangs, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val system = SystemVoice.Engine.voices()
+            val pokka = app.yuyue.speech.PokkaModel.voices(lib.dataDir)
             val neutts = app.yuyue.speech.NeuTtsModel.voices(lib.dataDir)
             val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
             val cloned = runCatching { lib.core.cardsCloned() }.getOrDefault(emptyList())
             val names = buildMap {
+                pokka.forEach { put(it.id, it.name) }
                 neutts.forEach { put(it.id, it.name) }
                 kokoro.forEach { put(it.id, it.name) }
                 system.forEach { put(it.id, it.name) }
                 cloned.forEach { put(it.id, it.name) }
             }
-            val readingMap = VoiceBook.visibleBooks(extraLangs).mapNotNull { b ->
+            val readingMap = VoiceBook.displayedReadBooks().mapNotNull { b ->
                 val id = Prefs.string(b.key)
                 val v = (if (id.isNotEmpty()) Voices.find(id)?.takeIf { it.speaks(b.tag) } else null) ?: Voices.best(b.tag)
                 v?.let { b to it }
             }.toMap()
+            pokkaCount = pokka.size
             neuTtsCount = neutts.size
             Triple(kokoro.size + cloned.size to system.size, names, readingMap)
         }
@@ -515,8 +540,12 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         SettingsLog.voiceNames += loaded.second
         reading = loaded.third
     }
-    val activeIds = remember(resumeTick, zh, en, ja, fr, neuTtsState::class) {
-        val offline = if (app.yuyue.speech.NeuTtsModel.deviceUnsupported) listOf(NEURAL) else listOf(NEUTTS, NEURAL)
+    val activeIds = remember(resumeTick, zh, en, ja, fr, neuTtsState::class, pokkaStateKey) {
+        val offline = buildList {
+            if (!app.yuyue.speech.PokkaModel.deviceUnsupported) add(POKKA)
+            if (!app.yuyue.speech.NeuTtsModel.deviceUnsupported) add(NEUTTS)
+            add(NEURAL)
+        }
         offline + CloudVoice.Provider.entries.filter { it.isSetUp }.map { it.key } + listOf(SYSTEM)
     }
     val cloudCountsByProvider = remember(activeIds, resumeTick) {
@@ -539,6 +568,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                         ) {
                             Text(voiceSourceTitle(id), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             when {
+                                id == POKKA -> SourceBadgePill(pokkaSourceBadge(lib.dataDir), 0)
                                 id == NEUTTS -> SourceBadgePill(t("9 语离线"), 0)
                                 id == NEURAL -> SourceBadgePill(t("本机离线"), 2)
                                 id == SYSTEM -> SourceBadgePill(t("本机离线"), 2)
@@ -547,6 +577,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                         }
                         Text(
                             when {
+                                id == POKKA -> pokkaSourceSubtitle(lib.dataDir, pokkaCount)
                                 id == NEUTTS -> when {
                                     !app.yuyue.speech.NeuTtsModel.runtimeAvailable -> t("当前构建暂未内置 NeuTTS 原生推理库")
                                     app.yuyue.speech.NeuTtsModel.installed(lib.dataDir) -> t("%lld 个音色 · 9 语离线，断网可用", neuTtsCount)
@@ -568,10 +599,23 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                             },
                             style = YY.font(10f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        for ((b, v) in reading.entries.sortedBy { it.key.ordinal }) if (sourceOf(v) == id) {
+                        val sourceReads = reading.entries.filter { sourceOf(it.value) == id }.sortedBy { it.key.ordinal }
+                        val visibleReads = sourceReads.take(2)
+                        val overflowReads = sourceReads.size - visibleReads.size
+                        visibleReads.forEachIndexed { idx, (b, v) ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(3)), modifier = Modifier.padding(top = YY.s(1))) {
                                 Icon(Icons.pin, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(9)))
-                                Text("${b.title} · ${v.name}", style = YY.font(10f), color = YY.c.t2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${b.title} · ${v.name}", style = YY.font(10f), color = YY.c.t2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (idx == 1 && overflowReads > 0) {
+                                    Text(
+                                        "+$overflowReads",
+                                        style = YY.font(8.5f, FontWeight.SemiBold, tnum = true),
+                                        color = YY.c.t2,
+                                        modifier = Modifier
+                                            .background(YY.c.t1.copy(alpha = 0.07f), RoundedCornerShape(50))
+                                            .padding(horizontal = YY.s(4), vertical = YY.s(0.5f)),
+                                    )
+                                }
                             }
                         }
                     }
@@ -589,7 +633,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 }
             }
         }
-        YYNote(t("下载「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用「本机系统语音」或免密钥的「百度在线语音」。"))
+        YYNote(t("下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用「本机系统语音」或免密钥的「百度在线语音」。"))
         YYLabel(t("语速"))
         YYGroup {
             row {
@@ -728,6 +772,11 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val pokkaStateKey = Triple(
+        app.yuyue.speech.PokkaModel.miniState::class,
+        app.yuyue.speech.PokkaModel.standardState::class,
+        app.yuyue.speech.PokkaModel.preferredTier,
+    )
     val p = cloud(id)
     var version by remember { mutableIntStateOf(0) }
     val setUp = remember(version) { p == null || p.isSetUp }
@@ -832,7 +881,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val all = Voices.all(book.tag)
@@ -881,7 +930,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
             ) {
                 BookSegments(book, Modifier.weight(1f)) { focus.selectBook(it); focus.listening = null; focus.stop() }
-                if (id == NEURAL) {
+                if (id == POKKA || id == NEURAL) {
                     Text(
                         t("克隆声音"),
                         style = YY.font(10.5f, FontWeight.Medium),
@@ -893,7 +942,15 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                     )
                 }
             }
-            if (id == NEUTTS) {
+            if (id == POKKA) {
+                PokkaVoiceSourceBanner(
+                    dataDir = lib.dataDir,
+                    book = book,
+                    current = current,
+                    voices = voices,
+                    onSwitched = { version++ },
+                )
+            } else if (id == NEUTTS) {
                 NeuTtsVoiceSourceBanner(
                     dataDir = lib.dataDir,
                     book = book,
@@ -1605,6 +1662,10 @@ private fun VoiceMessage(v: BookVoice, book: VoiceBook, scope: kotlinx.coroutine
                     if (sysTag.isNotEmpty()) {
                         Text(sysTag, style = YY.font(10f), color = YY.c.t3, maxLines = 1)
                     }
+                } else if (v is app.yuyue.speech.PokkaVoice && v.summaryLine.isNotEmpty()) {
+                    Text(v.summaryLine, style = YY.font(10f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (v is app.yuyue.speech.NeuTtsVoice && v.summaryLine.isNotEmpty()) {
+                    Text(v.summaryLine, style = YY.font(10f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else if (v is app.yuyue.speech.KokoroVoice) {
                     Text(v.summaryLine, style = YY.font(10f), color = YY.c.t3, maxLines = 1)
                 }
@@ -1764,6 +1825,11 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     val chosenID by rememberPref(book.key, "")
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val pokkaStateKey = Triple(
+        app.yuyue.speech.PokkaModel.miniState::class,
+        app.yuyue.speech.PokkaModel.standardState::class,
+        app.yuyue.speech.PokkaModel.preferredTier,
+    )
     var count by remember { mutableIntStateOf(0) }
     var version by remember { mutableIntStateOf(0) }
     var current by remember { mutableStateOf<BookVoice?>(null) }
@@ -1781,7 +1847,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
         if (id == SYSTEM) {
             val (c, label) = withContext(Dispatchers.IO) {
                 if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
@@ -1789,6 +1855,17 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
             }
             count = c
             engineLabel = label
+        } else if (id == POKKA) {
+            val loaded = withContext(Dispatchers.IO) {
+                SystemVoice.Engine.init(context)
+                val pokka = app.yuyue.speech.PokkaModel.voices(lib.dataDir)
+                val cur = (if (chosenID.isNotEmpty()) Voices.find(chosenID)?.takeIf { it.speaks(book.tag) } else null) ?: Voices.best(book.tag)
+                val def = app.yuyue.speech.PokkaModel.defaultNarrator(lib.dataDir, book.tag) ?: pokka.firstOrNull { it.speaks(book.tag) } ?: pokka.firstOrNull()
+                Triple(pokka.size, cur, def)
+            }
+            count = loaded.first
+            current = loaded.second
+            defaultOffline = loaded.third
         } else if (id == NEUTTS) {
             val loaded = withContext(Dispatchers.IO) {
                 SystemVoice.Engine.init(context)
@@ -1814,7 +1891,15 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         }
     }
     YYPage {
-        if (id == NEUTTS) {
+        if (id == POKKA) {
+            PokkaSourceSettingsBody(
+                dataDir = lib.dataDir,
+                voiceCount = count,
+                current = current,
+                defaultOffline = defaultOffline,
+                onChanged = { version++ },
+            )
+        } else if (id == NEUTTS) {
             NeuTtsSourceSettingsBody(
                 dataDir = lib.dataDir,
                 voiceCount = count,
@@ -2620,6 +2705,258 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                 onChanged()
             },
         ) { confirmingRemove = false }
+    }
+}
+
+private fun pokkaSourceBadge(dataDir: java.io.File): String =
+    if (app.yuyue.speech.PokkaModel.activeTier(dataDir) == uniffi.yuyue_core.PokkaTier.STANDARD) {
+        t("25 语离线")
+    } else {
+        t("15 语离线")
+    }
+
+private fun pokkaSourceSubtitle(dataDir: java.io.File, pokkaCount: Int): String {
+    val active = app.yuyue.speech.PokkaModel.activeTier(dataDir)
+    if (active != null) {
+        return if (active == uniffi.yuyue_core.PokkaTier.STANDARD) {
+            t("%lld 个音色 · 标准版 25 语 · 支持本地克隆", pokkaCount.coerceAtLeast(40).toLong())
+        } else {
+            t("%lld 个音色 · 精简版 15 语 · 支持本地克隆", pokkaCount.coerceAtLeast(30).toLong())
+        }
+    }
+    val miniSt = app.yuyue.speech.PokkaModel.miniState
+    val stdSt = app.yuyue.speech.PokkaModel.standardState
+    val dl = (miniSt as? app.yuyue.speech.PokkaModel.State.Downloading)
+        ?: (stdSt as? app.yuyue.speech.PokkaModel.State.Downloading)
+    if (dl != null) {
+        return t("正在下载 Pokka 离线语音 %lld%%", (dl.progress * 100).roundToInt().coerceIn(0, 99).toLong())
+    }
+    if (miniSt is app.yuyue.speech.PokkaModel.State.Failed || stdSt is app.yuyue.speech.PokkaModel.State.Failed) {
+        return t("下载中断 · 点进去继续下载（支持断点续传）")
+    }
+    return t("15 语 30 音色（约 162 MB）· 可选标准版 25 语含粤语")
+}
+
+@Composable
+private fun PokkaVoiceSourceBanner(
+    dataDir: java.io.File,
+    book: VoiceBook,
+    current: BookVoice?,
+    voices: List<BookVoice>?,
+    onSwitched: () -> Unit,
+) {
+    val _mini = app.yuyue.speech.PokkaModel.miniState
+    val _std = app.yuyue.speech.PokkaModel.standardState
+    if (app.yuyue.speech.PokkaModel.deviceUnsupported) {
+        Text(
+            t("当前设备内存不足，可使用「百度在线语音（免密钥）」"),
+            style = YY.font(10.5f),
+            color = YY.c.t3,
+            modifier = Modifier.padding(bottom = YY.s(6)),
+        )
+    } else if (app.yuyue.speech.PokkaModel.activeTier(dataDir) == null) {
+        Box(Modifier.padding(bottom = YY.s(8))) {
+            app.yuyue.reader.PreparePokkaRow(dataDir, book.tag)
+        }
+    } else {
+        val defaultOffline = remember(voices, book) {
+            app.yuyue.speech.PokkaModel.defaultNarrator(dataDir, book.tag) ?: voices?.firstOrNull()
+        }
+        if (current != null && sourceOf(current) != POKKA && defaultOffline != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = YY.s(8))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(YY.c.card)
+                    .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    t("Pokka 离线语音已就绪，当前仍在使用「%@」", voiceSourceTitle(sourceOf(current))),
+                    style = YY.font(11f),
+                    color = YY.c.t2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    t("立即切换"),
+                    style = YY.font(11.5f, FontWeight.SemiBold),
+                    color = YY.tint.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            ListeningFocus.pick(defaultOffline)
+                            onSwitched()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PokkaTierRow(
+    dataDir: java.io.File,
+    tier: uniffi.yuyue_core.PokkaTier,
+    title: String,
+    subtitle: String,
+    onAskRemove: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val st = app.yuyue.speech.PokkaModel.stateFor(tier)
+    val supported = app.yuyue.speech.PokkaModel.tierSupported(tier)
+    val isInstalled = app.yuyue.speech.PokkaModel.installed(dataDir, tier)
+    val isActive = app.yuyue.speech.PokkaModel.activeTier(dataDir) == tier
+
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = YY.s(8)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
+            Text(title, style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+            Text(subtitle, style = YY.font(10f), color = YY.c.t3)
+        }
+        when {
+            !supported || st is app.yuyue.speech.PokkaModel.State.Unsupported -> {
+                SourceBadgePill(t("内存不足"), 2)
+            }
+            isInstalled -> {
+                if (isActive) {
+                    SourceBadgePill(t("当前使用"), 0)
+                } else {
+                    YYButton(t("切换使用"), ButtonKind.Raised, ButtonSize.Small) {
+                        app.yuyue.speech.PokkaModel.selectTier(tier, dataDir)
+                        onChanged()
+                    }
+                }
+                YYButton(t("删除"), ButtonKind.Raised, ButtonSize.Small) {
+                    onAskRemove()
+                }
+            }
+            st is app.yuyue.speech.PokkaModel.State.Downloading -> {
+                Text(
+                    t("下载中 %lld%%", (st.progress * 100).roundToInt().coerceIn(0, 99).toLong()),
+                    style = YY.font(11f, tnum = true),
+                    color = YY.c.ok,
+                )
+                YYButton(t("取消"), ButtonKind.Raised, ButtonSize.Small) {
+                    app.yuyue.speech.PokkaModel.cancelDownload(tier)
+                }
+            }
+            st is app.yuyue.speech.PokkaModel.State.Failed -> {
+                YYButton(t("再试"), ButtonKind.Main, ButtonSize.Small) {
+                    app.yuyue.speech.PokkaModel.startDownload(dataDir, tier)
+                }
+            }
+            else -> {
+                YYButton(t("下载"), ButtonKind.Main, ButtonSize.Small) {
+                    app.yuyue.speech.PokkaModel.startDownload(dataDir, tier)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PokkaSourceSettingsBody(
+    dataDir: java.io.File,
+    voiceCount: Int,
+    current: BookVoice?,
+    defaultOffline: BookVoice?,
+    onChanged: () -> Unit,
+) {
+    val _mini = app.yuyue.speech.PokkaModel.miniState
+    val _std = app.yuyue.speech.PokkaModel.standardState
+    val activeTier = app.yuyue.speech.PokkaModel.activeTier(dataDir)
+    val pokkaReady = activeTier != null
+    val usingPokka = current != null && sourceOf(current) == POKKA
+    var removingTier by remember { mutableStateOf<uniffi.yuyue_core.PokkaTier?>(null) }
+
+    PanelHeader(voiceSourceTitle(POKKA), t("多语种本机离线语音与本地克隆"), YY.c.ok) { SourceTile(POKKA, 34f) }
+    YYGroup {
+        row {
+            PokkaTierRow(
+                dataDir = dataDir,
+                tier = uniffi.yuyue_core.PokkaTier.MINI,
+                title = t("Pokka Mini（精简版）"),
+                subtitle = t("约 162 MB · 15 语 30 音色"),
+                onAskRemove = { removingTier = uniffi.yuyue_core.PokkaTier.MINI },
+                onChanged = onChanged,
+            )
+        }
+        row {
+            PokkaTierRow(
+                dataDir = dataDir,
+                tier = uniffi.yuyue_core.PokkaTier.STANDARD,
+                title = t("Pokka 标准版（含粤语）"),
+                subtitle = t("约 497 MB · 25 语 40 音色"),
+                onAskRemove = { removingTier = uniffi.yuyue_core.PokkaTier.STANDARD },
+                onChanged = onChanged,
+            )
+        }
+        if (pokkaReady) {
+            val statusVal = when {
+                usingPokka -> t("已启用 · %@", current!!.name)
+                current != null -> t("仍在使用「%@」", voiceSourceTitle(sourceOf(current)))
+                else -> t("未选用")
+            }
+            row { YYRow(t("当前朗读"), value = statusVal) }
+        }
+        row { YYRow(t("费用"), value = t("免费 · 不联网")) }
+    }
+    if (pokkaReady && current != null && !usingPokka && defaultOffline != null) {
+        Spacer(Modifier.height(YY.s(10)))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(YY.c.card)
+                .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                t("Pokka 离线语音已就绪，当前仍在使用「%@」", voiceSourceTitle(sourceOf(current))),
+                style = YY.font(11f),
+                color = YY.c.t2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                t("立即切换"),
+                style = YY.font(11.5f, FontWeight.SemiBold),
+                color = YY.tint.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        ListeningFocus.pick(defaultOffline)
+                        onChanged()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+    YYNote(t("精简版支持 15 语 30 音色（约 162 MB），高内存设备可选标准版 25 语含粤语（约 497 MB），均支持本地离线克隆。"))
+
+    removingTier?.let { tier ->
+        val label = if (tier == uniffi.yuyue_core.PokkaTier.STANDARD) t("Pokka 标准版（含粤语）") else t("Pokka Mini（精简版）")
+        ConfirmDialog(
+            t("移除 %@？", label),
+            t("移除后将改用其他离线或系统声音朗读，随时可重新下载。"),
+            t("移除"),
+            {
+                app.yuyue.speech.PokkaModel.remove(dataDir, tier)
+                onChanged()
+            },
+        ) { removingTier = null }
     }
 }
 

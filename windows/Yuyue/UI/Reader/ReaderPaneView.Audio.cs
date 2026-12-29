@@ -1077,6 +1077,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private static string ResolveVoiceSourceFilterKey(SpeechVoiceOption v)
     {
+        if (v.Kind == SpeechVoiceKind.Pokka) return "pokka";
         if (v.Kind == SpeechVoiceKind.NeuTts) return "neutts";
         if (v.Kind is SpeechVoiceKind.Kokoro or SpeechVoiceKind.BuiltinCard or SpeechVoiceKind.BookCard) return "kokoro";
         if (v.Kind == SpeechVoiceKind.ClonedCard) return "cloned";
@@ -1227,6 +1228,8 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             sourceTabs.Clear();
             sourceTabs.Add(("all", L10n.T("全部"), null));
+            if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "pokka"))
+                sourceTabs.Add(("pokka", L10n.T("Pokka 离线"), null));
             if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "neutts"))
                 sourceTabs.Add(("neutts", L10n.T("NeuTTS 离线"), null));
             if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "kokoro"))
@@ -1750,6 +1753,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 });
             }
 
+            AddSection(L10n.T("本机离线 · Pokka 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Pokka).ToList());
             AddSection(L10n.T("本机离线 · NeuTTS 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.NeuTts).ToList());
             AddSection(L10n.T("本机离线 · Kokoro 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Kokoro).ToList());
             AddSection(L10n.T("我的 · 克隆声音"), filtered.Where(v => v.Kind == SpeechVoiceKind.ClonedCard).ToList());

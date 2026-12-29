@@ -46,6 +46,7 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     var meta: ClonedVoice.Meta?
 
     var isPlayable: Bool {
+        if ClonedVoices.hasLocalPokkaVoice(id) && PokkaModel.isReadyToSpeak { return true }
         if ClonedVoices.hasLocalNeuTtsVoice(id) && NeuTtsModel.isReadyToSpeak { return true }
         if let meta, meta.remote != nil, CloneEngine.available { return true }
         if CloudVoice.Provider.fish.isSetUp { return true }
@@ -57,6 +58,9 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     }
 
     var subtitle: String {
+        if ClonedVoices.hasLocalPokkaVoice(id) && PokkaModel.isReadyToSpeak {
+            return String(localized: "Pokka 本地离线克隆")
+        }
         if ClonedVoices.hasLocalNeuTtsVoice(id) && NeuTtsModel.isReadyToSpeak {
             return String(localized: "NeuTTS 本地离线克隆")
         }
@@ -86,9 +90,36 @@ enum ClonedVoices {
     nonisolated static func folder(_ id: String) -> URL { dir.appending(path: id, directoryHint: .isDirectory) }
     nonisolated static func metaURL(_ id: String) -> URL { folder(id).appending(path: "meta.json") }
     nonisolated static func neuttsVoiceURL(_ id: String) -> URL { folder(id).appending(path: "neutts.mtv") }
+    nonisolated static func pokkaVoiceURL(_ id: String) -> URL { folder(id).appending(path: "pokka.pkv") }
 
     nonisolated static func hasLocalNeuTtsVoice(_ id: String) -> Bool {
         FileManager.default.fileExists(atPath: neuttsVoiceURL(id).path(percentEncoded: false))
+    }
+
+    nonisolated static func hasLocalPokkaVoice(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: pokkaVoiceURL(id).path(percentEncoded: false))
+    }
+
+    /// 使用本机 Pokka 编码器将参考声音卡的 `neutral.wav` 编码为离线 `.pkv` 声纹文件（无需参考文本，自动裁剪静音至 10 秒有效语音）。
+    @concurrent static func compilePokkaVoice(for id: String, dataDir: URL) async throws -> UInt32 {
+        guard PokkaModel.activeTier(in: dataDir) != nil else {
+            throw PokkaModelError.notInstalled
+        }
+        let wavURL = folder(id).appending(path: "neutral.wav")
+        guard let decoded = decodeAudioFile(wavURL) else {
+            throw PokkaModelError.voiceFileMissing
+        }
+        let outURL = pokkaVoiceURL(id)
+        let activeMs = try await PokkaEngineHost.shared.createVoice(
+            dataDir: dataDir,
+            samples: decoded.samples,
+            sampleRate: decoded.rate,
+            outPath: outURL.path(percentEncoded: false)
+        )
+        await MainActor.run {
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+        return activeMs
     }
 
     /// 使用本机 NeuTTS 语音编码器将参考声音卡的 `neutral.wav` 编译为离线 `.mtv` 音色文件。
@@ -148,21 +179,45 @@ enum ClonedVoices {
         all().first { $0.meta.id == id }
     }
 
-    nonisolated static func resolveVoice(_ id: String, bookID: String? = nil) -> (any Voice)? {
+    nonisolated static func resolvePokkaVoice(_ id: String, bookID: String? = nil) -> PokkaClonedVoice? {
+        guard hasLocalPokkaVoice(id), PokkaModel.isReadyToSpeak else { return nil }
         let meta = find(id)?.meta
         let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id)
-        if hasLocalNeuTtsVoice(id), NeuTtsModel.isReadyToSpeak {
-            let name = card?.name ?? meta?.name ?? id
-            let transcript = card?.clips.first(where: { $0.style == .neutral })?.text ?? meta?.text ?? ""
-            let lang = card?.lang ?? "zh"
-            return NeuTtsClonedVoice(
-                id: id,
-                name: name,
-                voiceURL: neuttsVoiceURL(id),
-                transcript: transcript,
-                voiceLang: lang
-            )
+        let name = card?.name ?? meta?.name ?? id
+        let lang = card?.lang ?? "zh"
+        return PokkaClonedVoice(
+            id: id,
+            name: name,
+            voiceURL: pokkaVoiceURL(id),
+            voiceLang: lang
+        )
+    }
+
+    nonisolated static func resolveNeuTtsVoice(_ id: String, bookID: String? = nil) -> NeuTtsClonedVoice? {
+        guard hasLocalNeuTtsVoice(id), NeuTtsModel.isReadyToSpeak else { return nil }
+        let meta = find(id)?.meta
+        let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id)
+        let name = card?.name ?? meta?.name ?? id
+        let transcript = card?.clips.first(where: { $0.style == .neutral })?.text ?? meta?.text ?? ""
+        let lang = card?.lang ?? "zh"
+        return NeuTtsClonedVoice(
+            id: id,
+            name: name,
+            voiceURL: neuttsVoiceURL(id),
+            transcript: transcript,
+            voiceLang: lang
+        )
+    }
+
+    nonisolated static func resolveVoice(_ id: String, bookID: String? = nil) -> (any Voice)? {
+        if let pokka = resolvePokkaVoice(id, bookID: bookID) {
+            return pokka
         }
+        if let neutts = resolveNeuTtsVoice(id, bookID: bookID) {
+            return neutts
+        }
+        let meta = find(id)?.meta
+        let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id)
         if let meta, meta.remote != nil, CloneEngine.available {
             return ClonedVoice(meta: meta)
         }

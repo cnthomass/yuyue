@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -7,6 +9,7 @@ using Xunit;
 using Yuyue.Core;
 using Yuyue.Reader;
 using Yuyue.Speech;
+using Yuyue.UI.Settings;
 
 namespace Yuyue.Tests;
 
@@ -248,5 +251,82 @@ public sealed class CohereAndOfflineVoiceTests
         Assert.Equal("en-GB", NeuTtsVoiceModel.NormalizeLanguage("en_GB"));
         Assert.Equal("local_neutts", AudioPlayer.ResolveTtsEngineKey(null, "neutts.mei", "zh"));
         Assert.Equal("local_neutts", AirTrafficClient.NormalizeTtsEngine("neutts.mei"));
+    }
+
+    [Fact]
+    public void PokkaVoiceModelLanguageNormalizationTierSupportAndEngineClassificationWork()
+    {
+        Assert.Equal("zh", PokkaVoiceModel.NormalizeLanguage("zh-Hans"));
+        Assert.Equal("zh", PokkaVoiceModel.NormalizeLanguage("zh-TW"));
+        Assert.Equal("yue", PokkaVoiceModel.NormalizeLanguage("zh-HK"));
+        Assert.Equal("yue", PokkaVoiceModel.NormalizeLanguage("yue"));
+        Assert.Equal("en-GB", PokkaVoiceModel.NormalizeLanguage("en_GB"));
+        Assert.Equal("en-AU", PokkaVoiceModel.NormalizeLanguage("en-AU"));
+        Assert.Equal("en-US", PokkaVoiceModel.NormalizeLanguage("en"));
+        Assert.Equal("pt-BR", PokkaVoiceModel.NormalizeLanguage("pt-BR"));
+        Assert.Equal("ar-MSA", PokkaVoiceModel.NormalizeLanguage("ar"));
+
+        Assert.Equal("zh", PokkaVoiceModel.PrimaryLanguage("zh-Hans"));
+        Assert.Equal("yue", PokkaVoiceModel.PrimaryLanguage("zh-HK"));
+        Assert.Equal("en", PokkaVoiceModel.PrimaryLanguage("en-GB"));
+
+        Assert.True(PokkaVoiceModel.SupportsLanguage("zh-Hans", PokkaTier.Mini));
+        Assert.True(PokkaVoiceModel.SupportsLanguage("en-GB", PokkaTier.Mini));
+        Assert.True(PokkaVoiceModel.SupportsLanguage("ja-JP", PokkaTier.Mini));
+        Assert.False(PokkaVoiceModel.SupportsLanguage("yue", PokkaTier.Mini));
+        Assert.False(PokkaVoiceModel.SupportsLanguage("zh-HK", PokkaTier.Mini));
+        Assert.False(PokkaVoiceModel.SupportsLanguage("th", PokkaTier.Mini));
+
+        Assert.True(PokkaVoiceModel.SupportsLanguage("yue", PokkaTier.Standard));
+        Assert.True(PokkaVoiceModel.SupportsLanguage("zh-HK", PokkaTier.Standard));
+        Assert.True(PokkaVoiceModel.SupportsLanguage("th", PokkaTier.Standard));
+        Assert.True(PokkaVoiceModel.SupportsLanguage("vi", PokkaTier.Standard));
+        Assert.False(PokkaVoiceModel.SupportsLanguage("xx", PokkaTier.Standard));
+
+        Assert.Equal(PokkaTier.Mini, PokkaVoiceModel.ParseTier("mini"));
+        Assert.Equal(PokkaTier.Standard, PokkaVoiceModel.ParseTier("standard"));
+        Assert.Equal("pokka-mini-1_1", PokkaVoiceModel.ModelFolderName(PokkaTier.Mini));
+        Assert.Equal("pokka-standard-1_1", PokkaVoiceModel.ModelFolderName(PokkaTier.Standard));
+        Assert.Equal("pokka-mini-1_1.zip", PokkaVoiceModel.ArchiveName(PokkaTier.Mini));
+        Assert.Equal("pokka-standard-1_1.zip", PokkaVoiceModel.ArchiveName(PokkaTier.Standard));
+        Assert.Equal("pokka-mini-q8", PokkaVoiceModel.HfDirName(PokkaTier.Mini));
+        Assert.Equal("pokka-q8", PokkaVoiceModel.HfDirName(PokkaTier.Standard));
+
+        Assert.Equal("local_pokka", AudioPlayer.ResolveTtsEngineKey(null, "pokka.zh", "zh"));
+        Assert.Equal("local_pokka", AudioPlayer.ResolveTtsEngineKey(null, "pokka.yue", "yue"));
+        Assert.Equal("local_pokka", AirTrafficClient.NormalizeTtsEngine("pokka.zh"));
+        Assert.Equal("local_pokka", AirTrafficClient.NormalizeTtsEngine("pokka.yue"));
+        Assert.Equal("local_pokka", AirTrafficClient.NormalizeTtsEngine("local_pokka"));
+        Assert.Equal("local_pokka", AirTrafficClient.NormalizeTtsEngine("pokka"));
+
+        Assert.Contains(SettingsSearchIndex.Search("pokka"), e => e.PageId == "listening");
+        Assert.Contains(SettingsSearchIndex.Search("粤语"), e => e.PageId == "listening");
+    }
+
+    [Fact]
+    public void PokkaClonedVoicePathHelperDetectsValidPkvFile()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"yuyue-pokka-pkv-{Guid.NewGuid():N}");
+        const string cardId = "cloned.pokka-test";
+        try
+        {
+            string expected = Path.Combine(dir, "clones", cardId, "pokka.pkv");
+            Assert.Equal(expected, PokkaEngineHost.ClonedVoicePath(dir, cardId));
+            Assert.False(PokkaEngineHost.HasLocalPokkaVoice(dir, cardId));
+
+            string? parent = Path.GetDirectoryName(expected);
+            Assert.NotNull(parent);
+            Directory.CreateDirectory(parent);
+
+            File.WriteAllBytes(expected, new byte[8]);
+            Assert.False(PokkaEngineHost.HasLocalPokkaVoice(dir, cardId));
+
+            File.WriteAllBytes(expected, new byte[136]);
+            Assert.True(PokkaEngineHost.HasLocalPokkaVoice(dir, cardId));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 }

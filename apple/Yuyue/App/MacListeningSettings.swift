@@ -296,6 +296,18 @@ final class ListeningFocus {
     func line(_ book: VoiceBook) -> String { lines[book] ?? book.line }
 
     func listen(_ voice: any Voice, text: String) {
+        if let pv = voice as? PokkaVoice,
+           let ctx = LiveVoiceModel.context,
+           !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
+            Voices.stopPreview()
+            page = nil
+            macPanel = false
+            macPanelSource = nil
+            listening = voice.id
+            PokkaDownload.shared.queueSelection(voice.id, for: book.key, tier: PokkaModel.requiredTier(for: pv.spec))
+            tick &+= 1
+            return
+        }
         if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
             Voices.stopPreview()
             page = nil
@@ -341,6 +353,17 @@ final class ListeningFocus {
     }
 
     func pick(_ voice: any Voice, book: VoiceBook) {
+        if let pv = voice as? PokkaVoice,
+           let ctx = LiveVoiceModel.context,
+           !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
+            Voices.stopPreview()
+            PokkaDownload.shared.queueSelection(voice.id, for: book.key, tier: PokkaModel.requiredTier(for: pv.spec))
+            withAnimation(YYMotion.layout) {
+                listening = voice.id
+                tick &+= 1
+            }
+            return
+        }
         if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
             Voices.stopPreview()
             NeuTtsDownload.shared.queueSelection(voice.id, for: book.key)
@@ -408,7 +431,7 @@ final class ListeningFocus {
         switch target {
         case .cloud(let p):
             return !macPanel && page == p
-        case .neutts, .kokoro, .mac:
+        case .pokka, .neutts, .kokoro, .mac:
             return macPanel && (macPanelSource ?? source ?? .neutts) == target
         }
     }
@@ -425,7 +448,7 @@ final class ListeningFocus {
             macPanel = false
             macPanelSource = nil
             page = p
-        case .neutts, .kokoro, .mac:
+        case .pokka, .neutts, .kokoro, .mac:
             page = nil
             macPanelSource = target
             macPanel = true
@@ -1349,9 +1372,89 @@ struct MacVoicePanel: View {
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
+        let pokkaDl = PokkaDownload.shared
         let neuDl = NeuTtsDownload.shared
         VStack(alignment: .leading, spacing: 10) {
             switch source {
+            case .pokka:
+                PanelHeader(title: source.title, detail: String(localized: "多语种本机离线朗读与本地克隆")) {
+                    ServiceTile(mark: source.mark, size: 34)
+                }
+                PanelCard {
+                    PanelRow { Text("Pokka Mini（精简版）") } trailing: {
+                        if PokkaModel.isInstalled(.mini) {
+                            HStack(spacing: 6) {
+                                if PokkaModel.activeTier == .mini {
+                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                } else {
+                                    Button("切换使用") { pokkaDl.selectTier(.mini) }.controlSize(.small)
+                                }
+                                Button("删除") { pokkaDl.remove(tier: .mini) }.controlSize(.small)
+                            }
+                        } else {
+                            switch pokkaDl.miniPhase {
+                            case .downloading(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                    Button("暂停") { pokkaDl.pause(tier: .mini) }.controlSize(.small)
+                                }
+                            case .paused(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                                    Button("继续") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                                }
+                            default:
+                                Button("下载（约 \(PokkaModel.miniMegabytes) MB）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                            }
+                        }
+                    }
+                    PanelRow { Text("Pokka 标准版（含粤语）") } trailing: {
+                        if PokkaModel.isInstalled(.standard) {
+                            HStack(spacing: 6) {
+                                if PokkaModel.activeTier == .standard {
+                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                } else {
+                                    Button("切换使用") { pokkaDl.selectTier(.standard) }.controlSize(.small)
+                                }
+                                Button("删除") { pokkaDl.remove(tier: .standard) }.controlSize(.small)
+                            }
+                        } else {
+                            switch pokkaDl.standardPhase {
+                            case .downloading(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                    Button("暂停") { pokkaDl.pause(tier: .standard) }.controlSize(.small)
+                                }
+                            case .paused(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                                    Button("继续") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                                }
+                            default:
+                                Button("下载（约 \(PokkaModel.standardMegabytes) MB）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                            }
+                        }
+                    }
+                    PanelRow { Text("费用") } trailing: {
+                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    }
+                }
+                PanelCard {
+                    PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("克隆一个声音")
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text("无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 0)
+                    } action: {
+                        ListeningFocus.shared.showingCloneSheet = true
+                    }
+                }
+                PanelHint(String(localized: "精简版支持 15 语 30 音色（约 162 MB），标准版支持 25 语 40 音色含粤语（约 497 MB），均内置本地离线克隆能力。"))
             case .neutts:
                 PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线朗读与本地克隆")) {
                     ServiceTile(mark: source.mark, size: 34)

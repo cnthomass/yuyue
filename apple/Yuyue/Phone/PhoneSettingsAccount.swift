@@ -958,6 +958,7 @@ struct PhoneStorage: View {
                                 StorageUsage.removeVoiceModels(in: library.dataDir)
                                 KokoroDownload.shared.refresh()
                                 NeuTtsDownload.shared.refresh()
+                                PokkaDownload.shared.refresh()
                                 Task { await measure() }
                             }
                         }
@@ -965,6 +966,7 @@ struct PhoneStorage: View {
                         .disabled({
                             if case .downloading = KokoroDownload.shared.phase { return true }
                             if case .downloading = NeuTtsDownload.shared.phase { return true }
+                            if PokkaDownload.shared.isDownloadingAny { return true }
                             return false
                         }())
                     }

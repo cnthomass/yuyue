@@ -337,16 +337,29 @@ object CastScriptWorker {
             }
         }
 
-        // 2. Offline Kokoro speakers.
+        // 2. Offline Pokka & Kokoro speakers.
+        val pokkaTier = PokkaModel.activeTier(dataDir)
+        if (pokkaTier != null && PokkaModel.supportsLanguage(language, pokkaTier)) {
+            for (pv in PokkaModel.voices(dataDir, language)) {
+                addUnique(CastVoiceSlot(pv.id, pv.spec.gender, CharacterAge.YOUNG))
+            }
+        }
         if (KokoroModel.canRun(dataDir)) {
             for (kv in KokoroModel.voices(core, dataDir, language)) {
                 addUnique(CastVoiceSlot(kv.id, kv.speaker.gender, CharacterAge.YOUNG))
             }
         }
 
-        // 3. Playable cloud-backed cloned voices (ElevenLabs or Fish Audio zero-shot).
+        // 3. Playable local Pokka & cloud-backed cloned voices (ElevenLabs or Fish Audio zero-shot).
         val clonedCards = runCatching { core.cardsCloned() }.getOrDefault(emptyList())
         val cardsById = clonedCards.associateBy { it.id }
+        if (pokkaTier != null && PokkaModel.supportsLanguage(language, pokkaTier)) {
+            for (card in clonedCards) {
+                if (ClonedVoices.hasLocalPokkaVoice(card.id)) {
+                    addUnique(CastVoiceSlot(card.id, card.gender, card.age))
+                }
+            }
+        }
         for (cv in ClonedVoices.all().filter { it.isReady }) {
             val card = cardsById[cv.id]
             addUnique(CastVoiceSlot(cv.id, card?.gender ?: CharacterGender.UNKNOWN, card?.age ?: CharacterAge.UNKNOWN))

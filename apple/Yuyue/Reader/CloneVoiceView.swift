@@ -736,6 +736,7 @@ struct ClonedCardDetailView: View {
     @State private var newName = ""
     @State private var confirmingDelete: YYConfirm?
     @State private var uploadingEleven = false
+    @State private var compilingPokka = false
     @State private var compilingNeuTts = false
     @State private var notice: String?
 
@@ -776,6 +777,10 @@ struct ClonedCardDetailView: View {
 
                 VStack(spacing: 0) {
                     syncRow(card: card)
+                    if !PokkaModel.deviceUnsupported || ClonedVoices.hasLocalPokkaVoice(entry.id) {
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                        pokkaLocalRow(entry: entry)
+                    }
                     if NeuTtsDownload.shared.runtimeAvailable || ClonedVoices.hasLocalNeuTtsVoice(entry.id) {
                         Rectangle().fill(YYColor.line).frame(height: 0.5)
                         neuTtsLocalRow(entry: entry)
@@ -949,6 +954,45 @@ struct ClonedCardDetailView: View {
             }
             Spacer()
             YYSwitch(isOn: b, label: String(localized: "跟着同步"))
+        }
+        .padding(.vertical, YYUI.s(8))
+    }
+
+    private func pokkaLocalRow(entry: ClonedEntry) -> some View {
+        let ready = ClonedVoices.hasLocalPokkaVoice(entry.id)
+        let modelReady = PokkaModel.activeTier(in: dataDir) != nil
+        return HStack(spacing: YYUI.s(10)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Pokka 本地离线朗读").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t1)
+                Text(ready
+                     ? String(localized: "已生成 Pokka 本地音色，支持跨语种离线朗读")
+                     : (modelReady
+                        ? String(localized: "无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
+                        : String(localized: "需先在朗读配置中下载 Pokka 离线语音模型")))
+                    .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
+            }
+            Spacer()
+            if compilingPokka {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(ready ? String(localized: "重新生成") : String(localized: "生成 Pokka 本地音色")) {
+                    compilingPokka = true
+                    let id = entry.id
+                    let dir = dataDir
+                    Task {
+                        defer { compilingPokka = false; reload() }
+                        do {
+                            let activeMs = try await ClonedVoices.compilePokkaVoice(for: id, dataDir: dir)
+                            let secs = String(format: "%.1f", Double(activeMs) / 1000.0)
+                            notice = String(localized: "Pokka 本地离线音色已就绪（有效语音 \(secs) 秒）")
+                        } catch {
+                            notice = Library.userMessage(for: error, fallback: String(localized: "生成 Pokka 本地音色失败，请确认 Pokka 模型已下载"))
+                        }
+                    }
+                }
+                .buttonStyle(YYButtonStyle(kind: ready ? .raised : .main, size: .small))
+                .disabled(!modelReady)
+            }
         }
         .padding(.vertical, YYUI.s(8))
     }

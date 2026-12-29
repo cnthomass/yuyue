@@ -140,6 +140,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved -= OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved -= OnLibraryReaderSettingsSaved;
         _library.Sync.StatusChanged -= OnSyncStatusChanged;
+        _library.Pokka.StateChanged -= OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged -= OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged -= OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged -= OnVoiceModelStateChanged;
@@ -182,6 +183,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private CancellationTokenSource? _oneDriveAuthCts;
     private CancellationTokenSource? _openRouterAuthCts;
 
+    private FluentSettingsCard? _pokkaCard;
+    private Button? _pokkaBtn;
+    private Button? _pokkaListenBtn;
+    private Button? _pokkaCancelBtn;
+    private Button? _pokkaRemoveBtn;
     private FluentSettingsCard? _neuTtsCard;
     private Button? _neuTtsBtn;
     private Button? _neuTtsListenBtn;
@@ -240,6 +246,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved += OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved += OnLibraryReaderSettingsSaved;
         _library.Sync.StatusChanged += OnSyncStatusChanged;
+        _library.Pokka.StateChanged += OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged += OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged += OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged += OnVoiceModelStateChanged;
@@ -595,6 +602,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private void RenderActivePage()
     {
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        _pokkaCard = null;
+        _pokkaBtn = null;
+        _pokkaListenBtn = null;
+        _pokkaCancelBtn = null;
+        _pokkaRemoveBtn = null;
         _neuTtsCard = null;
         _neuTtsBtn = null;
         _neuTtsListenBtn = null;

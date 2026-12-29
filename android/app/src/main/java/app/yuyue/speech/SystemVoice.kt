@@ -1486,8 +1486,9 @@ object Voices {
         return emptyList()
     }
 
-    /** Default narrator voice when NeuTTS or Kokoro is ready. */
+    /** Default narrator voice when Pokka, NeuTTS, or Kokoro is ready. */
     fun defaultNarrator(tag: String): BookVoice? {
+        PokkaModel.defaultNarrator(tag)?.let { return it }
         NeuTtsModel.defaultNarrator(tag)?.let { return it }
         if (!CardVoice.speaksLanguage(tag)) return null
         return KokoroModel.defaultNarrator(tag)
@@ -1496,6 +1497,14 @@ object Voices {
     suspend fun all(tag: String, bookID: String? = null): List<BookVoice> {
         val _book = bookID
         val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull()
+        val pokka = if (app != null && PokkaModel.canRun(app.library.dataDir)) {
+            PokkaModel.voices(app.library.dataDir, tag)
+        } else emptyList()
+        val pokkaClones = if (app != null && PokkaModel.canRun(app.library.dataDir)) {
+            runCatching { app.library.core.cardsCloned() }.getOrDefault(emptyList())
+                .mapNotNull { card -> ClonedVoices.resolvePokkaVoice(card.id, card.name, card.lang) }
+                .filter { it.speaks(tag) }
+        } else emptyList()
         val neutts = if (app != null && NeuTtsModel.canRun(app.library.dataDir)) {
             NeuTtsModel.voices(app.library.dataDir, tag)
         } else emptyList()
@@ -1506,12 +1515,16 @@ object Voices {
             .filter { it.speaks(tag) }
             .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
         val cloud = CloudVoice.all().filter { it.speaks(tag) }
-        return neutts + kokoro + cloud + sys
+        return pokka + pokkaClones + neutts + kokoro + cloud + sys
     }
 
     suspend fun find(id: String, bookID: String? = null): BookVoice? {
         val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull()
         return when {
+            id.startsWith("pokka.") -> {
+                if (app == null) null
+                else PokkaModel.find(app.library.dataDir, id)
+            }
             id.startsWith("neutts.") -> {
                 if (app == null) null
                 else NeuTtsModel.find(app.library.dataDir, id)
@@ -1524,11 +1537,16 @@ object Voices {
                 app?.library?.core?.cardFind(bookID, id)?.let { CardVoice(it, bookID) }
             }
             id.startsWith("cloned.") -> {
-                ClonedVoices.find(id)?.takeIf { it.isReady }?.let { return it }
-                if (app != null) {
-                    app.library.core.cardFind(null, id)?.let { return CardVoice(it) }
-                }
-                ClonedVoices.find(id)
+                val card = app?.library?.core?.cardFind(null, id)
+                val metaVoice = ClonedVoices.find(id)
+                ClonedVoices.resolvePokkaVoice(
+                    id = id,
+                    name = card?.name ?: metaVoice?.name ?: id,
+                    lang = card?.lang ?: "zh",
+                )?.let { return it }
+                metaVoice?.takeIf { it.isReady }?.let { return it }
+                if (card != null) return CardVoice(card)
+                metaVoice
             }
             id.startsWith("cloud.") -> CloudVoice.all().firstOrNull { it.id == id }
             id == SystemVoice.DEFAULT_ID -> SystemVoice.Engine.defaultSystemVoice()

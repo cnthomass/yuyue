@@ -61,7 +61,7 @@ struct PhoneListening: View {
                 }
                 .buttonStyle(.plain)
             }
-            YYNote(String(localized: "下载「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用设备「系统语音」或免密钥的「百度在线语音」。"))
+            YYNote(String(localized: "下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用设备「系统语音」或免密钥的「百度在线语音」。"))
             PhoneSettingsHeading(String(localized: "语速"))
             YYGroup {
                 HStack(spacing: YYUI.s(8)) {
@@ -147,6 +147,8 @@ struct PhoneListening: View {
             tick &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in tick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in tick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: CohereListener.ready)) { _ in
             CohereDownload.shared.refresh()
             tick &+= 1
@@ -162,17 +164,29 @@ struct PhoneListening: View {
 
     private func row(_ source: VoiceSource) -> some View {
         let reading = VoiceBook.displayedReads.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? "\(b.title) · \($0.name)" : nil } }
+        let visibleReading = Array(reading.prefix(2))
+        let overflowCount = reading.count - visibleReading.count
         let compact = sizeClass == .compact
         return HStack(spacing: YYUI.s(10)) {
             ServiceTile(mark: source.mark, size: YYUI.s(26))
             VStack(alignment: .leading, spacing: YYUI.s(2)) {
                 sourceHeader(source)
                 Text(detail(source)).font(YYUI.font(10)).foregroundStyle(YYColor.t3).lineLimit(1)
-                if compact, source.isSetUp, !reading.isEmpty {
+                if compact, source.isSetUp, !visibleReading.isEmpty {
                     VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                        ForEach(reading, id: \.self) {
-                            Label($0, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 9))
-                                .font(YYUI.font(10)).foregroundStyle(YYColor.t2).lineLimit(1)
+                        ForEach(Array(visibleReading.enumerated()), id: \.offset) { idx, label in
+                            HStack(spacing: YYUI.s(4)) {
+                                Label(label, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 9))
+                                    .font(YYUI.font(10)).foregroundStyle(YYColor.t2).lineLimit(1)
+                                if idx == 1 && overflowCount > 0 {
+                                    Text("+\(overflowCount)")
+                                        .font(YYUI.font(8.5, .semibold).monospacedDigit())
+                                        .foregroundStyle(YYColor.t2)
+                                        .padding(.horizontal, YYUI.s(4))
+                                        .padding(.vertical, YYUI.s(0.5))
+                                        .background(YYColor.t1.opacity(0.07), in: .capsule)
+                                }
+                            }
                         }
                     }
                     .padding(.top, YYUI.s(1))
@@ -182,11 +196,22 @@ struct PhoneListening: View {
             Spacer(minLength: YYUI.s(6))
             if !source.isSetUp {
                 Text("未连接").font(YYUI.font(10.5)).foregroundStyle(YYColor.t2).fixedSize()
-            } else if !compact, !reading.isEmpty {
+            } else if !compact, !visibleReading.isEmpty {
                 VStack(alignment: .trailing, spacing: YYUI.s(1)) {
-                    ForEach(reading, id: \.self) {
-                        Label($0, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 9))
-                            .font(YYUI.font(10)).foregroundStyle(YYColor.t2).lineLimit(1)
+                    ForEach(Array(visibleReading.enumerated()), id: \.offset) { idx, label in
+                        HStack(spacing: YYUI.s(4)) {
+                            Label(label, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 9))
+                                .font(YYUI.font(10)).foregroundStyle(YYColor.t2).lineLimit(1)
+                            if idx == 1 && overflowCount > 0 {
+                                Text("+\(overflowCount)")
+                                    .font(YYUI.font(8.5, .semibold).monospacedDigit())
+                                    .foregroundStyle(YYColor.t2)
+                                    .padding(.horizontal, YYUI.s(4))
+                                    .padding(.vertical, YYUI.s(0.5))
+                                    .background(YYColor.t1.opacity(0.07), in: .capsule)
+                                    .fixedSize()
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: YYUI.s(150), alignment: .trailing)
@@ -204,7 +229,7 @@ struct PhoneListening: View {
             .foregroundStyle(YYColor.t1)
             .lineLimit(1)
         let badge: (String, SettingsPill.Tone)? = switch source {
-        case .neutts, .kokoro: (String(localized: "本机离线"), .quiet)
+        case .pokka, .neutts, .kokoro: (String(localized: "本机离线"), .quiet)
         case .mac: (String(localized: "本机离线"), .quiet)
         case .cloud(let p): p.badge.map { ($0, p.isFreeOnline || p == .xiaomi ? .ok : .quiet) }
         }
@@ -226,6 +251,19 @@ struct PhoneListening: View {
 
     private func detail(_ source: VoiceSource) -> String {
         switch source {
+        case .pokka:
+            if let active = PokkaModel.activeTier {
+                let tierLabel = active == .standard ? String(localized: "标准版 25 语") : String(localized: "精简版 15 语")
+                return String(localized: "\(source.voiceCount) 个音色 · \(tierLabel) · 支持本地克隆")
+            }
+            switch PokkaDownload.shared.phase {
+            case .downloading(let frac):
+                return String(localized: "正在下载 \(Int((frac * 100).rounded()))% · 下载期间可先听在线或系统语音")
+            case .failed:
+                return String(localized: "下载中断 · 点进去继续下载（支持断点续传）")
+            default:
+                return String(localized: "15 语 30 音色（约 \(PokkaModel.miniMegabytes) MB）· 可选标准版 25 语含粤语")
+            }
         case .neutts:
             if NeuTtsModel.isInstalled {
                 return String(localized: "\(source.voiceCount) 个 9 语自然音色 · 超低延迟离线，支持本地克隆")
@@ -331,10 +369,69 @@ private struct PhoneSourceSettings: View {
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
+        let pokkaDl = PokkaDownload.shared
         let neuDl = NeuTtsDownload.shared
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 switch source {
+                case .pokka:
+                    PanelHeader(title: source.title, detail: String(localized: "多语种本机离线语音与本地克隆")) { ServiceTile(mark: source.mark, size: 30) }
+                    PanelCard {
+                        PanelRow { Text("Pokka Mini（精简版）") } trailing: {
+                            if PokkaModel.isInstalled(.mini) {
+                                HStack(spacing: 6) {
+                                    if PokkaModel.activeTier == .mini {
+                                        SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                    } else {
+                                        Button("切换使用") { pokkaDl.selectTier(.mini) }.controlSize(.small)
+                                    }
+                                    Button("删除") { pokkaDl.remove(tier: .mini) }.controlSize(.small)
+                                }
+                            } else {
+                                switch pokkaDl.miniPhase {
+                                case .downloading(let frac):
+                                    HStack(spacing: 6) {
+                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                        Button("暂停") { pokkaDl.pause(tier: .mini) }.controlSize(.small)
+                                    }
+                                case .paused(let frac):
+                                    Button("继续（\(Int((frac * 100).rounded()))%）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                                default:
+                                    Button("下载（约 \(PokkaModel.miniMegabytes) MB）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                                }
+                            }
+                        }
+                        PanelRow { Text("Pokka 标准版（含粤语）") } trailing: {
+                            if !PokkaModel.standardSupported {
+                                SettingsPill(String(localized: "内存不足"), tone: .quiet)
+                            } else if PokkaModel.isInstalled(.standard) {
+                                HStack(spacing: 6) {
+                                    if PokkaModel.activeTier == .standard {
+                                        SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                    } else {
+                                        Button("切换使用") { pokkaDl.selectTier(.standard) }.controlSize(.small)
+                                    }
+                                    Button("删除") { pokkaDl.remove(tier: .standard) }.controlSize(.small)
+                                }
+                            } else {
+                                switch pokkaDl.standardPhase {
+                                case .downloading(let frac):
+                                    HStack(spacing: 6) {
+                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                        Button("暂停") { pokkaDl.pause(tier: .standard) }.controlSize(.small)
+                                    }
+                                case .paused(let frac):
+                                    Button("继续（\(Int((frac * 100).rounded()))%）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                                default:
+                                    Button("下载（约 \(PokkaModel.standardMegabytes) MB）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                                }
+                            }
+                        }
+                        PanelRow { Text("费用") } trailing: {
+                            Text("免费 · 不联网").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
+                        }
+                    }
+                    PanelHint(String(localized: "精简版支持 15 语 30 音色（约 162 MB），高内存设备可选标准版 25 语含粤语（约 497 MB），均支持本地离线克隆。"))
                 case .neutts:
                     PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线语音")) { ServiceTile(mark: source.mark, size: 30) }
                     PanelCard {

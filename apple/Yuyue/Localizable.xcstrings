@@ -11100,6 +11100,214 @@
       }
     },
     "Pick a book to start background listening." : {},
+    "Pokka 1.1 · %lld 语离线 · 约 %lld MB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 · %1$lld offline languages · ~%2$lld MB"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 · %lld 語離線 · 約 %lld MB"
+          }
+        }
+      }
+    },
+    "Pokka 1.1 · 多语种本机离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 · Multilingual On-Device"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 · 多語種本機離線"
+          }
+        }
+      }
+    },
+    "Pokka 1.1 标准版 · 25 语本机离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 Standard · 25 Languages On-Device"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 1.1 標準版 · 25 語本機離線"
+          }
+        }
+      }
+    },
+    "Pokka Mini（精简版）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Mini"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Mini（精簡版）"
+          }
+        }
+      }
+    },
+    "Pokka 本地克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Local Clone"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 本地克隆"
+          }
+        }
+      }
+    },
+    "Pokka 本地离线克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka On-Device Clone"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 本地離線克隆"
+          }
+        }
+      }
+    },
+    "Pokka 本地离线朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka On-Device Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 本地離線朗讀"
+          }
+        }
+      }
+    },
+    "Pokka 标准版（含粤语）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Standard (incl. Cantonese)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 標準版（含粵語）"
+          }
+        }
+      }
+    },
+    "Pokka 离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 離線"
+          }
+        }
+      }
+    },
+    "Pokka 离线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka Offline Voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 離線語音"
+          }
+        }
+      }
+    },
+    "Pokka 离线语音包尚未下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka offline voice pack is not downloaded"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 離線語音包尚未下載"
+          }
+        }
+      }
+    },
+    "Pokka 离线语音包校验未通过，请重新下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka offline voice pack verification failed, please download again"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 離線語音包校驗未通過，請重新下載"
+          }
+        }
+      }
+    },
+    "Pokka 离线语音设置与下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka offline voice settings and downloads"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka 離線語音設定與下載"
+          }
+        }
+      }
+    },
     "Qwen3-TTS 1.7B 本机模型 · 占用 %@ · 用于整本细做与生成新角色声音" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -16127,6 +16335,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載「NeuTTS」或「Kokoro」離線語音可跨端斷網暢聽，也可直接使用系統自帶語音或免金鑰的「百度線上語音」。"
+          }
+        }
+      }
+    },
+    "下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用设备「系统语音」或免密钥的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Pokka, NeuTTS, or Kokoro offline voices to listen without internet, or use the device System Voice or keyless Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「Pokka」、「NeuTTS」或「Kokoro」離線語音可斷網使用，也可直接使用裝置「系統語音」或免金鑰的「百度線上語音」。"
+          }
+        }
+      }
+    },
+    "下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可跨端断网使用，也可直接使用系统自带语音或免密钥的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Pokka, NeuTTS, or Kokoro offline voices to listen offline across devices, or use System Voice or keyless Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「Pokka」、「NeuTTS」或「Kokoro」離線語音可跨端斷網使用，也可直接使用系統自帶語音或免金鑰的「百度線上語音」。"
           }
         }
       }
@@ -30757,6 +30997,22 @@
         }
       }
     },
+    "内存不足" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insufficient Memory"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記憶體不足"
+          }
+        }
+      }
+    },
     "内存较小，继续用下面的系统或云端声音" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -32846,6 +33102,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切換伴聽書籍"
+          }
+        }
+      }
+    },
+    "切换使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換使用"
           }
         }
       }
@@ -49647,6 +49919,38 @@
         }
       }
     },
+    "多语种本机离线朗读与本地克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multilingual on-device reading and local voice cloning"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多語種本機離線朗讀與本地克隆"
+          }
+        }
+      }
+    },
+    "多语种本机离线语音与本地克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multilingual on-device voices and local voice cloning"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多語種本機離線語音與本地克隆"
+          }
+        }
+      }
+    },
     "多语种自然对话，附带精准句级时间戳" : {
       "localizations" : {
         "en" : {
@@ -60237,6 +60541,22 @@
         }
       }
     },
+    "已生成 Pokka 本地音色，支持跨语种离线朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokka local voice ready for cross-lingual offline reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生成 Pokka 本地音色，支援跨語種離線朗讀"
+          }
+        }
+      }
+    },
     "已生成快照" : {
       "localizations" : {
         "en" : {
@@ -65286,6 +65606,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前裝置不支援 NeuTTS 離線語音"
+          }
+        }
+      }
+    },
+    "当前设备内存不足，无法运行 Pokka 离线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not enough memory on this device to run Pokka offline voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前裝置記憶體不足，無法運行 Pokka 離線語音"
           }
         }
       }
@@ -80741,6 +81077,22 @@
         }
       }
     },
+    "无需参考文本，自动裁剪静音并保留最多 10 秒有效语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No transcript needed; trims silence and packs up to 10 s of speech"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無需參考文本，自動裁剪靜音並保留最多 10 秒有效語音"
+          }
+        }
+      }
+    },
     "无需填写密钥" : {
       "localizations" : {
         "en" : {
@@ -86918,6 +87270,22 @@
         }
       }
     },
+    "未找到对应的本地克隆音频文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local cloned voice audio file not found"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到對應的本地克隆音訊檔案"
+          }
+        }
+      }
+    },
     "未接书伴模型 · 将用本机离线摘要成稿" : {
       "localizations" : {
         "en" : {
@@ -88136,6 +88504,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本機優先 · 無帳號"
+          }
+        }
+      }
+    },
+    "本地克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Clone"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地克隆"
           }
         }
       }
@@ -91669,6 +92053,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "標準書頁排版"
+          }
+        }
+      }
+    },
+    "标准版 25 语" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard · 25 languages"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準版 25 語"
           }
         }
       }
@@ -104143,6 +104543,38 @@
         }
       }
     },
+    "生成 Pokka 本地音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Pokka Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成 Pokka 本地音色"
+          }
+        }
+      }
+    },
+    "生成 Pokka 本地音色失败，请确认 Pokka 模型已下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to generate Pokka local voice. Make sure a Pokka model is downloaded"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成 Pokka 本地音色失敗，請確認 Pokka 模型已下載"
+          }
+        }
+      }
+    },
     "生成一期" : {
       "localizations" : {
         "en" : {
@@ -108428,6 +108860,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "離線 NeuTTS / Kokoro、免金鑰線上語音、雲端與系統音色"
+          }
+        }
+      }
+    },
+    "离线 Pokka / NeuTTS / Kokoro、免密钥在线语音、云端与系统音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline Pokka / NeuTTS / Kokoro, keyless online, cloud, and system voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離線 Pokka / NeuTTS / Kokoro、免金鑰線上語音、雲端與系統音色"
           }
         }
       }
@@ -112772,6 +113220,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "精準剔除播客片頭音樂與背景噪音，減少靜音誤識別"
+          }
+        }
+      }
+    },
+    "精简版 15 语" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini · 15 languages"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精簡版 15 語"
+          }
+        }
+      }
+    },
+    "精简版支持 15 语 30 音色（约 162 MB），标准版支持 25 语 40 音色含粤语（约 497 MB），均内置本地离线克隆能力。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini supports 15 languages and 30 voices (~162 MB); Standard supports 25 languages and 40 voices including Cantonese (~497 MB). Both include local voice cloning."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精簡版支援 15 語 30 音色（約 162 MB），標準版支援 25 語 40 音色含粵語（約 497 MB），均內置本地離線克隆能力。"
+          }
+        }
+      }
+    },
+    "精简版支持 15 语 30 音色（约 162 MB），高内存设备可选标准版 25 语含粤语（约 497 MB），均支持本地离线克隆。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mini supports 15 languages and 30 voices (~162 MB); high-memory devices can use Standard with 25 languages including Cantonese (~497 MB). Both support local voice cloning."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "精簡版支援 15 語 30 音色（約 162 MB），高記憶體裝置可選標準版 25 語含粵語（約 497 MB），均支援本地離線克隆。"
           }
         }
       }
@@ -123942,6 +124438,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此組合鍵為系統或編輯保留快捷鍵，無法佔用"
+          }
+        }
+      }
+    },
+    "该语种需要下载 Pokka 标准版（约 497 MB）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This language requires Pokka Standard (~497 MB)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該語種需要下載 Pokka 標準版（約 497 MB）"
           }
         }
       }
@@ -143777,6 +144289,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需先在朗讀設定中下載 NeuTTS 模型與克隆編碼器"
+          }
+        }
+      }
+    },
+    "需先在朗读配置中下载 Pokka 离线语音模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download a Pokka offline voice model in Listening settings first"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需先在朗讀配置中下載 Pokka 離線語音模型"
           }
         }
       }

@@ -767,7 +767,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun missingVoiceGuidance(langTag: String, displayName: String): String =
-        if (CardVoice.speaksLanguage(langTag) && !KokoroModel.deviceUnsupported) {
+        if ((CardVoice.speaksLanguage(langTag) && !KokoroModel.deviceUnsupported) ||
+            (PokkaModel.supportsLanguage(langTag) && !PokkaModel.deviceUnsupported)
+        ) {
             t("系统文字转语音暂无%@声音。可以去系统设置切换或下载语音引擎；联网后也可以在「我的 › 朗读」下载离线语音，断网直接听。", displayName)
         } else {
             t("系统文字转语音暂无%@声音，可以去系统「文字转语音」设置切换或下载语音引擎。", displayName)
@@ -1027,7 +1029,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun bufferModeForVoice(voice: BookVoice): BufferMode = when (voice) {
-        is KokoroVoice, is CardVoice -> BufferMode.Neural
+        is PokkaVoice, is PokkaClonedVoice, is NeuTtsVoice, is KokoroVoice, is CardVoice -> BufferMode.Neural
         is SystemVoice -> if (voice.isOffline) BufferMode.OfflineSystem else BufferMode.Standard
         is TunedVoice -> bufferModeForVoice(voice.base)
         else -> BufferMode.Standard
@@ -2128,6 +2130,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
         }
         scope.launch {
+            PokkaModel.readyEvents.collect {
+                onOfflineVoiceReady()
+            }
+        }
+        scope.launch {
             CastScriptWorker.updated.collect { book ->
                 if (book == detail.summary.id) rolesChanged()
             }
@@ -2146,7 +2153,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         val lang = language
         val cacheKey = canonicalLanguage(lang).ifEmpty { lang }
         val cur = voices[cacheKey] ?: voices[lang]
-        if (cur is NeuTtsVoice || cur is KokoroVoice || cur is CardVoice) return
+        if (cur is PokkaVoice || cur is PokkaClonedVoice || cur is NeuTtsVoice || cur is KokoroVoice || cur is CardVoice) return
         val candidate = Voices.defaultNarrator(lang) ?: return
         readyOfflineVoice = candidate
     }

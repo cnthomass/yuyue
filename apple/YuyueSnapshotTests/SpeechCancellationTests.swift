@@ -118,6 +118,31 @@ struct SpeechCancellationTests {
         #expect(VoiceSource.kokoro.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("neutts.") })
     }
 
+    @MainActor
+    @Test func pokkaCatalogCoversDualTiersAndRoutesEngineMetrics() {
+        #expect(PokkaModel.allSpeakers(tier: .mini).count == 30)
+        #expect(PokkaModel.allSpeakers(tier: .standard).count == 40)
+        #expect(PokkaModel.supportsLanguage("zh-Hans", tier: .mini))
+        #expect(PokkaModel.supportsLanguage("en-GB", tier: .mini))
+        #expect(!PokkaModel.supportsLanguage("yue", tier: .mini))
+        #expect(!PokkaModel.supportsLanguage("zh-HK", tier: .mini))
+        #expect(PokkaModel.supportsLanguage("yue", tier: .standard))
+        #expect(PokkaModel.supportsLanguage("zh-HK", tier: .standard))
+
+        let zh = PokkaModel.find("pokka.zh")
+        #expect(zh?.speaks("zh-Hans") == true)
+        #expect(zh?.speaks("en-US") == false)
+        let yue = PokkaModel.find("pokka.yue")
+        #expect(yue?.spec.mini == false)
+        #expect(yue?.speaks("zh-HK") == true)
+        #expect(AirTraffic.ttsEngine(forVoiceID: "pokka.zh") == "local_pokka")
+        if let zh {
+            #expect(VoiceSource.of(zh) == .pokka)
+        }
+        #expect(VoiceSource.pokka != VoiceSource.neutts)
+        #expect(VoiceSource.pokka.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("neutts.") && !$0.id.hasPrefix("kokoro.") })
+    }
+
     @Test func playerFailureActionMatchesTypedFailureKind() {
         #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: false) == .switchToSystemVoice)
         #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: true) == .retry)
