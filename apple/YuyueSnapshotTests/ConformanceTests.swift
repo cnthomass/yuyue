@@ -252,6 +252,12 @@ struct ConformanceTests {
                 let counts = try core.snapshotCounts()
                 if let mb = step["min_books"] as? Int { #expect(counts.books >= UInt32(mb)) }
                 if let mn = step["min_notes"] as? Int { #expect(counts.notes >= UInt32(mn)) }
+            case "assert_kokoro_clauses":
+                let core = try #require(cores[step["device"] as? String ?? ""])
+                let text = try #require(step["text"] as? String)
+                let lang = try #require(step["lang"] as? String)
+                let expected = try #require(step["expected_texts"] as? [String])
+                #expect(core.kokoroClauses(text: text, lang: lang) == expected)
             case "assert_page_sentences":
                 let text = try #require(step["text"] as? String)
                 let expected = try #require(step["expected_texts"] as? [String])

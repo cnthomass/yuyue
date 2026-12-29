@@ -110,6 +110,7 @@ public sealed class KokoroVoiceModel
         RegisterIfInstalled();
     }
 
+    internal string CacheDir => Path.Combine(_dataDir, "cache", "kokoro");
     public string ModelDir => Path.Combine(_dataDir, "models", ModelName);
 
     public bool IsInstalled
@@ -446,7 +447,7 @@ public sealed class KokoroVoiceModel
         try { if (Directory.Exists(ModelDir)) Directory.Delete(ModelDir, true); } catch { }
         try
         {
-            string cacheDir = Path.Combine(_dataDir, "cache", "kokoro");
+            string cacheDir = CacheDir;
             if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
         }
         catch { }
@@ -536,7 +537,7 @@ public sealed class KokoroVoiceModel
 public sealed class KokoroEngine : IDisposable
 {
     public const int SampleRate = 24_000;
-    internal const string CacheVersion = "kokoro-v1_1-v3";
+    internal const string CacheVersion = "kokoro-v1_1-v4";
     private const int StyleDim = 256;
     private const int StyleMaxLen = 510;
     private const int ClauseGapSamples = 2_400; // 0.10 s at 24 kHz
@@ -622,7 +623,7 @@ public sealed class KokoroEngine : IDisposable
         if (!model.IsInstalled || !CardVoiceEngine.SpeaksLanguage(language)) return null;
 
         string lang = CardVoiceEngine.InferLanguage(plain, string.IsNullOrWhiteSpace(language) ? speaker.Lang : language);
-        string cachePath = GetCacheFilePath(dataDir, speaker.Id, lang, plain);
+        string cachePath = GetCacheFilePath(dataDir, speaker.Id, lang, text);
         if (File.Exists(cachePath))
         {
             try
@@ -654,7 +655,7 @@ public sealed class KokoroEngine : IDisposable
                 int sid = (int)speaker.Sid;
                 if (sid < 0 || sid >= h.VoiceCount) return null;
 
-                string[] clauses = core.KokoroClauses(plain, lang);
+                string[] clauses = core.KokoroClauses(text, lang);
                 if (clauses.Length == 0) return null;
 
                 var chunks = new List<float[]>(clauses.Length);
@@ -669,7 +670,7 @@ public sealed class KokoroEngine : IDisposable
                     float[]? clean = RunClauseClean(core, h, inner, sid, 1.0f, run, ct);
                     if (clean is null || clean.Length == 0)
                     {
-                        long[] nudged = inner.Length < StyleMaxLen - 1 ? [.. inner, inner[^1]] : inner;
+                        long[] nudged = inner.Length < StyleMaxLen ? [.. inner, inner[^1]] : inner;
                         clean = RunClauseClean(core, h, nudged, sid, 1.015f, run, ct);
                     }
                     if (clean is null || clean.Length == 0) continue;
@@ -745,7 +746,13 @@ public sealed class KokoroEngine : IDisposable
                 IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount - 1, 2, 6),
                 InterOpNumThreads = 1,
             };
-            var session = new InferenceSession(onnxPath, opts);
+            string? patched = core.KokoroAcceleratedModel(onnxPath, model.CacheDir);
+            InferenceSession session;
+            try { session = new InferenceSession(patched ?? onnxPath, opts); }
+            catch (OnnxRuntimeException) when (patched is not null)
+            {
+                session = new InferenceSession(onnxPath, opts);
+            }
             var map = MemoryMappedFile.CreateFromFile(voicesPath, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
             var view = map.CreateViewAccessor(0, voicesLen, MemoryMappedFileAccess.Read);
             _loaded = new Loaded(dir, session, map, view, voiceCount);
@@ -791,7 +798,7 @@ public sealed class KokoroEngine : IDisposable
         long[] padded = new long[cappedLen + 2];
         Array.Copy(inner, 0, padded, 1, cappedLen);
 
-        int lenIdx = Math.Min(cappedLen, StyleMaxLen - 1);
+        int lenIdx = cappedLen - 1;
         long byteOffset = (long)(sid * StyleMaxLen + lenIdx) * StyleDim * sizeof(float);
         float[] styleVec = new float[StyleDim];
         h.VoicesView.ReadArray(byteOffset, styleVec, 0, StyleDim);
@@ -841,7 +848,7 @@ public sealed class KokoroEngine : IDisposable
                 if (++_writesSinceTrim >= 24)
                 {
                     _writesSinceTrim = 0;
-                    var files = new DirectoryInfo(folder).GetFiles();
+                    var files = new DirectoryInfo(folder).GetFiles("*.wav");
                     long total = files.Sum(f => f.Length);
                     if (total <= MaxCacheBytes) return;
                     foreach (var f in files.OrderBy(f => f.LastWriteTimeUtc))

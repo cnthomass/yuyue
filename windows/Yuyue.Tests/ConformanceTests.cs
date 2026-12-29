@@ -352,6 +352,14 @@ public sealed class ConformanceTests
                             Assert.True(counts.Notes >= mn.GetUInt32(), $"{ctx}: notes {counts.Notes}");
                         break;
                     }
+                    case "assert_kokoro_clauses":
+                    {
+                        var core = cores[step.GetProperty("device").GetString()!];
+                        var got = core.KokoroClauses(step.GetProperty("text").GetString()!, step.GetProperty("lang").GetString()!);
+                        var expected = step.GetProperty("expected_texts").EnumerateArray().Select(e => e.GetString()!).ToArray();
+                        Assert.Equal(expected, got);
+                        break;
+                    }
                     case "assert_page_sentences":
                     {
                         var got = YuyueCoreMethods.PageSentences(step.GetProperty("text").GetString()!)

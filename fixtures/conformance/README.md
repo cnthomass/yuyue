@@ -37,6 +37,7 @@ Supported `op` values:
 - `make_snapshot`: `{ device, snapshot_name, progress, notes, words, settings, files }`
 - `restore_snapshot`: `{ device, snapshot_name, replace }`
 - `assert_snapshot_counts`: `{ device, min_books?, min_notes? }`
+- `assert_kokoro_clauses`: `{ device, text, lang, expected_texts: string[] }`
 - `assert_page_sentences`: `{ text, expected_texts: string[] }`
 - `assert_compare_versions`: `{ cases: [{ a, b, sign: -1 | 0 | 1 }] }`
 - `assert_playback_after_sentence_end`: `{ cases: [{ step_mode, sleep_triggered, loop_enabled, loop_wraps, expected }] }`

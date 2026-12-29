@@ -457,6 +457,11 @@ fn run_scenario(path: &Path) {
                     assert!(counts.notes as u64 >= n, "{ctx}: notes {} < {n}", counts.notes);
                 }
             }
+            "assert_kokoro_clauses" => {
+                let core = &cores[step["device"].as_str().unwrap()];
+                let got = core.kokoro_clauses(step["text"].as_str().unwrap().into(), step["lang"].as_str().unwrap().into());
+                assert_eq!(serde_json::json!(got), step["expected_texts"], "{ctx}");
+            }
             "assert_page_sentences" => {
                 let text = step["text"].as_str().unwrap().to_string();
                 let got: Vec<String> = page_sentences(text).into_iter().map(|s| s.text).collect();

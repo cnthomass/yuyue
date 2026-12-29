@@ -2107,7 +2107,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         ClonedVoices.init(context)
         runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()?.let { lib ->
             if (KokoroModel.canRun(lib.dataDir)) {
-                KokoroVoice.Engine.prewarm(core, lib.dataDir)
+                KokoroVoice.Engine.prewarm(core, lib.dataDir, context.cacheDir)
             }
         }
         scope.launch {

@@ -295,6 +295,11 @@ class ConformanceTest {
                         (step["min_books"] as? Number)?.let { assertTrue(ctx, counts.books >= it.toInt().toUInt()) }
                         (step["min_notes"] as? Number)?.let { assertTrue(ctx, counts.notes >= it.toInt().toUInt()) }
                     }
+                    "assert_kokoro_clauses" -> {
+                        val core = cores.getValue(step["device"] as String)
+                        val got = core.kokoroClauses(step["text"] as String, step["lang"] as String)
+                        assertEquals(ctx, step["expected_texts"] as List<String>, got)
+                    }
                     "assert_page_sentences" -> {
                         val got = pageSentences(step["text"] as String).map { it.text }
                         assertEquals(ctx, step["expected_texts"] as List<String>, got)

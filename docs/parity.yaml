@@ -681,6 +681,7 @@ features:
       mac:
         status: done
         tests:
+          - conformance:12-kokoro
           - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
           - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
@@ -690,6 +691,7 @@ features:
       ios:
         status: done
         tests:
+          - conformance:12-kokoro
           - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
           - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
@@ -698,6 +700,7 @@ features:
       android:
         status: done
         tests:
+          - conformance:12-kokoro
           - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
           - android:app/src/test/java/app/yuyue/speech/PokkaVoiceTest.kt::PokkaVoiceTest
           - android:app/src/test/java/app/yuyue/speech/CloudVoiceTest.kt::CloudVoiceTest
@@ -707,6 +710,7 @@ features:
       windows:
         status: done
         tests:
+          - conformance:12-kokoro
           - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
           - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaVoiceModelLanguageNormalizationTierSupportAndEngineClassificationWork
           - windows:Yuyue.Tests/UpstreamParityTests.cs::KokoroModel_Exposes32CuratedSpeakersAndCoreFfiWorks

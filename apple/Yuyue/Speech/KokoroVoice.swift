@@ -495,7 +495,7 @@ nonisolated struct KokoroVoice: Voice {
 /// 串行管理 `Kokoro-82M-v1.1-zh Int8` ONNX 会话与句子级缓存。
 actor KokoroEngine {
     static let shared = KokoroEngine()
-    nonisolated static let cacheVersion = "kokoro-v1_1-v3"
+    nonisolated static let cacheVersion = "kokoro-v1_1-v4"
 
     private static let clauseGapSamples = Int(0.10 * 24_000)
     private static let maxCacheBytes = 180 * 1024 * 1024
@@ -591,7 +591,7 @@ actor KokoroEngine {
             if clean.isEmpty {
                 try Task.checkCancellation()
                 // Retry once with slight token/speed perturbation if INT8 STFT hits 0/0 NaN or rail-pinning.
-                let nudged = tokens.count < 508 ? tokens + [tokens.last!] : tokens
+                let nudged = tokens.count < 510 ? tokens + [tokens.last!] : tokens
                 if let retry = Self.runClause(ort: ort, run: run, tokens: nudged, sid: Int32(speaker.sid), speed: 1.015) {
                     clean = core.kokoroPostprocess(samples: retry, rate: 24_000)
                 }
@@ -655,16 +655,12 @@ actor KokoroEngine {
                 }
             }
         }
-        #if arch(arm64)
         let caches = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
         let accelerated = caches.flatMap {
             core.kokoroAcceleratedModel(original: model.path(percentEncoded: false),
                                         cacheDir: $0.path(percentEncoded: false))
         }.flatMap { open(URL(fileURLWithPath: $0)) }
-        #else
-        let accelerated: OpaquePointer? = nil
-        #endif
         guard let opened = accelerated ?? open(model) else { return nil }
         handle = opened
         openDir = dir

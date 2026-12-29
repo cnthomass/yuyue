@@ -12,7 +12,7 @@ import struct
 
 import numpy as np
 import onnx
-from onnx import TensorProto, helper, numpy_helper
+from onnx import helper, numpy_helper
 
 
 def read_varint(data, start):
@@ -66,45 +66,76 @@ def convolution_replacements(graph):
     for node in graph.node:
         for value in node.input:
             consumers[value].append(node)
-    unity = "yuyue_kokoro_conv_scale"
-    if unity in initializers or unity in producers:
-        raise ValueError(f"Duplicate scale name {unity}")
+    def only_user(value, op):
+        (node,) = consumers[value]
+        if node.op_type != op:
+            raise ValueError(f"Unexpected consumer of {value}: {node.name}")
+        return node
+
+    # Keep the small int8 weights on disk. Dequantize them once at session load,
+    # not the incoming signal at each convolution. Requantizing the signal at
+    # every residual block adds audible noise at the 5-sample synthesis hop.
     rewritten = {}
     for conv in graph.node:
         if conv.op_type != "ConvInteger" or not conv.name.startswith("/decoder/generator/"):
             continue
         x, weight, zero_x, zero_weight = conv.input
         quantizer = producers[x]
-        if quantizer.op_type != "DynamicQuantizeLinear" or quantizer.output[2] != zero_x:
-            raise ValueError(f"Unexpected input quantization for {conv.name}")
-        cast_users = consumers[conv.output[0]]
-        if not cast_users or any(
-            node.op_type != "Cast" or not any(attr.name == "to" and attr.i == TensorProto.FLOAT for attr in node.attribute)
-            for node in cast_users
-        ):
-            raise ValueError(f"Unexpected output consumers for {conv.name}")
-        weights = numpy_helper.to_array(initializers[weight])
-        zero = numpy_helper.to_array(initializers[zero_weight])
-        if weights.dtype != np.uint8 or zero.dtype != np.uint8 or zero.ndim != 0:
-            raise ValueError(f"Unexpected weight quantization for {conv.name}")
-
-        # With unit scales, the operands are still exact centered integers. Even the
-        # largest possible partial sum must fit exactly in float32 before using Conv.
-        centered = np.abs(weights.astype(np.int64) - int(zero))
-        if 255 * centered.reshape(weights.shape[0], -1).sum(axis=1).max() > 2**24:
-            continue
-        x_float = conv.name + "_input_float"
+        cast = only_user(conv.output[0], "Cast")
+        product = only_user(cast.output[0], "Mul")
+        scales = producers[product.input[1]]
+        if (quantizer.op_type != "DynamicQuantizeLinear" or quantizer.output[2] != zero_x
+                or scales.op_type != "Mul" or scales.input[0] != quantizer.output[1]
+                or product.input[0] != cast.output[0] or only_user(scales.output[0], "Mul") != product):
+            raise ValueError(f"Unexpected quantization for {conv.name}")
+        weight_scale = scales.input[1]
+        if any(initializers[key].dims for key in (weight_scale, zero_weight)):
+            raise ValueError(f"Expected per-tensor quantization for {conv.name}")
         weight_float = conv.name + "_weight_float"
-        float_conv = helper.make_node("Conv", [x_float, weight_float], conv.output, name=conv.name)
+        float_conv = helper.make_node("Conv", [quantizer.input[0], weight_float], product.output, name=conv.name)
         float_conv.attribute.extend(conv.attribute)
         rewritten[conv.name] = [
-            helper.make_node("DequantizeLinear", [x, unity, zero_x], [x_float], name=x_float),
-            helper.make_node("DequantizeLinear", [weight, unity, zero_weight], [weight_float], name=weight_float),
+            helper.make_node("DequantizeLinear", [weight, weight_scale, zero_weight],
+                             [weight_float], name=weight_float),
             float_conv,
         ]
+        for node in (cast, product, scales):
+            rewritten[node.name] = []
     if not rewritten:
-        raise ValueError("No safe Kokoro vocoder convolutions found")
-    return rewritten, helper.make_tensor(unity, TensorProto.FLOAT, [], [1.0])
+        raise ValueError("No Kokoro vocoder convolutions found")
+    # Some activation quantizers feed several parallel residual blocks.
+    for node in graph.node:
+        if node.op_type == "DynamicQuantizeLinear" and all(
+            user.name in rewritten for value in node.output for user in consumers[value]
+        ):
+            rewritten[node.name] = []
+    return rewritten
+
+
+def inverse_stft_replacements(graph):
+    # Kokoro uses a one-sided real spectrum, periodic Hann, N=20, hop=5.
+    # The export omitted conjugate bins and overlap normalization. Restore
+    # torch.istft scaling, keeping DC and Nyquist single. The final Slice
+    # removes the half-window edges where the overlap is not constant.
+    tensors = {t.name: t for t in graph.initializer}
+    result = {}
+    for part in ("real", "imag"):
+        name = "kmodel.decoder.generator.stft.weight_backward_" + part
+        basis = numpy_helper.to_array(tensors[name]).copy()
+        if basis.shape != (11, 1, 20):
+            raise ValueError(f"Unexpected inverse basis: {name}")
+        basis[1:-1] *= 2
+        basis /= 1.5
+        result[name] = numpy_helper.from_array(basis, name)
+
+    # Check both bases against an independent inverse real FFT.
+    window = np.hanning(21)[:-1]
+    for part, unit in (("real", 1), ("imag", 1j)):
+        expected = np.fft.irfft(np.eye(11) * unit) * window / 1.5
+        actual = numpy_helper.to_array(result["kmodel.decoder.generator.stft.weight_backward_" + part])
+        sign = 1 if part == "real" else -1  # The graph subtracts the imaginary branch.
+        np.testing.assert_allclose(sign * actual[:, 0], expected, atol=1e-7)
+    return result
 
 
 def build_patch(source):
@@ -114,29 +145,47 @@ def build_patch(source):
         field for field in fields(source, 0, len(source)) if field[0] == 7
     )
     nodes = (field for field in fields(source, graph_payload, graph_end) if field[0] == 1)
-    replacements, scale = convolution_replacements(model.graph)
+    replacements = convolution_replacements(model.graph)
     edits = []
+    # The original export puts Loop before the two sequences captured by its
+    # body. ORT tolerates it, but ONNX requires producers first. Defer the
+    # loop and its dependent nodes until both sequences are available.
+    deferred = bytearray()
+    pending = set()
     for node, (_, start, _, end) in zip(model.graph.node, nodes, strict=True):
-        if node.name in replacements:
+        if node.op_type == "Loop" or pending.intersection(node.input):
+            pending.update(node.output)
+            deferred.extend(source[start:end])
+            edits.append((start, end - start, b""))
+        elif node.name == "/SplitToSequence_1":
+            edits.append((end, 0, bytes(deferred)))
+            pending.clear()
+        elif node.name in replacements:
             data = b"".join(message_field(1, n) for n in replacements[node.name])
             edits.append((start, end - start, data))
-    edits.append((graph_end, 0, message_field(5, scale)))
+    bases = inverse_stft_replacements(model.graph)
+    tensors = (field for field in fields(source, graph_payload, graph_end) if field[0] == 5)
+    for tensor, (_, start, _, end) in zip(model.graph.initializer, tensors, strict=True):
+        if tensor.name in bases:
+            edits.append((start, end - start, message_field(5, bases[tensor.name])))
+    edits.sort()
     graph_size = graph_end - graph_payload + sum(len(data) - size for _, size, data in edits)
     edits.insert(0, (graph_start, graph_payload - graph_start, varint((7 << 3) | 2) + varint(graph_size)))
 
-    output = hashlib.sha256()
+    output = bytearray()
     records = bytearray()
     position = 0
     view = memoryview(source)
     for offset, size, data in edits:
-        output.update(view[position:offset])
-        output.update(data)
+        output.extend(view[position:offset])
+        output.extend(data)
         records.extend(struct.pack("<III", offset, size, len(data)))
         records.extend(data)
         position = offset + size
-    output.update(view[position:])
-    print(f"Patched {len(replacements)} convolutions")
-    return hashlib.sha256(source).digest() + output.digest() + records
+    output.extend(view[position:])
+    onnx.checker.check_model(bytes(output))
+    print(f"Patched {sum(bool(nodes) for nodes in replacements.values())} convolutions and {len(bases)} inverse bases")
+    return hashlib.sha256(source).digest() + hashlib.sha256(output).digest() + records
 
 
 def main():

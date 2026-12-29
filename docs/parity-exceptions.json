@@ -95,11 +95,6 @@
       "alternative": "import_dictionary_with_css",
       "reason": "All 4 platforms call import_dictionary_with_css; Apple/Windows only match import_dictionary via local wrapper method names."
     },
-    "kokoro_accelerated_model": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "CPU-optimized Kokoro ONNX graph caching is wired on Apple only; Android and Windows still load the raw ONNX graph."
-    },
     "kokoro_postprocess": {
       "category": "equivalent_api",
       "missing": ["android"],

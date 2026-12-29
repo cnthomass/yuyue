@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
 use pinyin::ToPinyin;
 
 #[derive(Clone, Copy)]
@@ -192,7 +193,6 @@ impl FlatLexicon {
 /// Frontend-specific parameters for the shared G2P tokenization pipeline (`kokoro` and `zipvoice`).
 pub struct LexiconTokenizerConfig {
     pub dropped_chars: &'static [char],
-    pub space_around_cjk_latin: bool,
     pub map_punct: fn(char) -> Option<&'static str>,
     pub append_pinyin: fn(&str, &HashMap<String, u16>, &mut Vec<i64>),
     /// Fallback token IDs for `. , ! ? ; :` when missing from `tokens.txt`.
@@ -218,8 +218,14 @@ pub fn tokenize_with_lexicon(
 
     for (seg, reading) in split_spoken_parts(text) {
         if let Some(py_str) = reading {
+            let start = out.len();
+            append_word_boundary(&st, &mut out, true);
+            let phones_start = out.len();
             for syl in py_str.split_whitespace() {
                 (cfg.append_pinyin)(syl, &st.tokens, &mut out);
+            }
+            if out.len() == phones_start {
+                out.truncate(start);
             }
         } else {
             tokenize_plain_with_lexicon(&seg, chinese_ctx, &st, cfg, &mut out);
@@ -229,8 +235,11 @@ pub fn tokenize_with_lexicon(
     let punct_ids: [i64; 6] = std::array::from_fn(|k| {
         st.tokens.get(PUNCT_KEYS[k]).copied().unwrap_or(cfg.default_punct_ids[k]) as i64
     });
-    if let Some(&last) = out.last()
+    // A closing quote after a question/exclamation is not another sentence.
+    let last_phone = out.iter().rev().find(|&&id| !is_token(&st, id, &["”", "\"", ")"]));
+    if let Some(&last) = last_phone
         && !punct_ids.contains(&last)
+        && !is_token(&st, last, &["…"])
     {
         out.push(punct_ids[0]);
     }
@@ -240,6 +249,27 @@ pub fn tokenize_with_lexicon(
         out.truncate(cap);
     }
     out
+}
+
+fn is_token(st: &FlatLexicon, id: i64, symbols: &[&str]) -> bool {
+    symbols.iter().any(|&sym| st.tokens.get(sym).copied().map(i64::from) == Some(id))
+}
+
+/// Misaki 1.1 uses / between Mandarin words and a space after punctuation
+/// or on a language change. A Mandarin syllable ends with a tone token.
+fn append_word_boundary(st: &FlatLexicon, out: &mut Vec<i64>, chinese: bool) {
+    let Some(&last) = out.last() else { return };
+    if is_token(st, last, &[" ", "/", "“", "\"", "("]) {
+        return;
+    }
+    let sep = if chinese && is_token(st, last, &["1", "2", "3", "4", "5"]) {
+        "/"
+    } else {
+        " "
+    };
+    if let Some(&id) = st.tokens.get(sep) {
+        out.push(i64::from(id));
+    }
 }
 
 fn tokenize_plain_with_lexicon(
@@ -257,6 +287,19 @@ fn tokenize_plain_with_lexicon(
     let expanded = expand_numbers(&simp, chinese_ctx);
     let chars: Vec<char> = expanded.chars().collect();
     let n = chars.len();
+    // The voice lexicon is a pronunciation dictionary, not a word list.
+    // ICU supplies word boundaries even for ordinary words spelled one
+    // syllable at a time. A longer lexicon match still takes precedence.
+    let mut word_start = vec![false; n + 1];
+    if chars.iter().copied().any(is_cjk) && st.tokens.contains_key("/") {
+        let icu = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+        let mut breaks = icu.segment_str(&expanded).peekable();
+        for (index, (byte, _)) in expanded.char_indices().enumerate() {
+            if breaks.next_if_eq(&byte).is_some() {
+                word_start[index] = true;
+            }
+        }
+    }
     let mut i = 0usize;
 
     while i < n {
@@ -274,19 +317,12 @@ fn tokenize_plain_with_lexicon(
             i += 1;
             continue;
         }
-        if c.is_whitespace() {
-            let prev_latin = i > 0 && chars[i - 1].is_ascii_alphabetic();
-            let next_latin = chars.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic());
-            if prev_latin
-                && next_latin
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
-            i += 1;
-            continue;
-        }
         if is_cjk(c) {
+            let start = out.len();
+            if i == 0 || word_start[i] || !is_cjk(chars[i - 1]) {
+                append_word_boundary(st, out, true);
+            }
+            let phones_start = out.len();
             let max_len = st.max_cjk_phrase.min(n - i);
             let mut matched = false;
             for len in (1..=max_len).rev() {
@@ -307,6 +343,9 @@ fn tokenize_plain_with_lexicon(
                 }
                 i += 1;
             }
+            if out.len() == phones_start {
+                out.truncate(start);
+            }
             continue;
         }
         if c.is_ascii_alphabetic() || c == '\'' {
@@ -318,21 +357,8 @@ fn tokenize_plain_with_lexicon(
             if word.is_empty() {
                 continue;
             }
-            if cfg.space_around_cjk_latin
-                && start > 0
-                && is_cjk(chars[start - 1])
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
+            append_word_boundary(st, out, false);
             append_english_word(&word, st, out);
-            if cfg.space_around_cjk_latin
-                && i < n
-                && is_cjk(chars[i])
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
             continue;
         }
         i += 1;
