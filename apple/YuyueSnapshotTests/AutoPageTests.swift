@@ -108,13 +108,18 @@ final class AutoPageTests: XCTestCase {
     }
 
     #if os(macOS) && DEBUG
-    private func withScrollingReader(_ test: (ReaderModel, SectionPage) async throws -> Void) async throws {
+    private let autoPageFlag = "document.documentElement.hasAttribute('data-yy-auto-page')"
+    private let paragraph = "The morning light reached the harbour and the water reflected the sky."
+
+    private func withReader(autoScroll: Bool = false, _ test: (ReaderModel, SectionPage) async throws -> Void) async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let defaults = UserDefaults.standard
         let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         var args = original
         args["debugLibrary"] = dir.path(percentEncoded: false)
         args["debugNoKeychain"] = true
+        args[TranslatePrefs.aiModeKey] = TranslatePrefs.AiMode.off.rawValue
+        args[ForeignPrefs.speakKey] = false
         defaults.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
         defer {
             defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
@@ -122,7 +127,6 @@ final class AutoPageTests: XCTestCase {
         }
         let library = try Library()
         let file = dir.appending(path: "Scroll.md")
-        let paragraph = "The morning light reached the harbour and the water reflected the sky."
         try Array(repeating: paragraph, count: 100).joined(separator: "\n\n")
             .write(to: file, atomically: true, encoding: .utf8)
         let book = try library.core.importBook(path: file.path(percentEncoded: false))
@@ -143,6 +147,7 @@ final class AutoPageTests: XCTestCase {
         let mode = "document.documentElement.dataset.yyMode"
         let before = await page.ask(mode) as? String
         XCTAssertEqual(before, "paginated")
+        guard autoScroll else { return try await test(model, page) }
 
         let layout = page.layoutGeneration
         model.beginAutoReading(AutoPageOptions(smart: false, speed: 30, scroll: true))
@@ -179,7 +184,7 @@ final class AutoPageTests: XCTestCase {
     }
 
     func testTemporaryScrollMovesVisibleTextAndRestoresPagination() async throws {
-        try await withScrollingReader { model, _ in
+        try await withReader(autoScroll: true) { model, _ in
             let pager = model.pager
             let mode = "document.documentElement.dataset.yyMode"
             // A new document is served with the stored mode while the temporary session is active.
@@ -188,48 +193,118 @@ final class AutoPageTests: XCTestCase {
             XCTAssertTrue(reloaded)
             let afterReload = await pager.current?.ask(mode) as? String
             XCTAssertEqual(afterReload, "scrolled")
+            let running = await pager.current?.ask(autoPageFlag) as? Bool
+            XCTAssertEqual(running, true)
+            model.autoPage.pause()
+            let paused = await pager.current?.ask(autoPageFlag) as? Bool
+            XCTAssertEqual(paused, false)
+            model.autoPage.start()
+            let resumed = await pager.current?.ask(autoPageFlag) as? Bool
+            XCTAssertEqual(resumed, true)
             model.autoPage.stop()
+            let stopped = await pager.current?.ask(autoPageFlag) as? Bool
+            XCTAssertEqual(stopped, false)
             let restored = await pager.current?.ask(mode) as? String
             XCTAssertEqual(restored, "paginated")
             XCTAssertEqual(pager.mode, .paginated)
         }
     }
 
-    func testCentreClickPausesMovingWebViewAndOpensPanel() async throws {
-        try await withScrollingReader { model, page in
-            let pager = model.pager
-            let web = page.webView
-            let windowNumber = try XCTUnwrap(web.window).windowNumber
-            let point = web.convert(CGPoint(x: web.bounds.midX, y: web.bounds.midY), to: nil)
-            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
-                try XCTUnwrap(NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0
-                ))
-            }
+    /// Hit an actual sentence, never the gap between columns (which already posts immediately).
+    private func centreText(in page: SectionPage) async throws -> CGPoint {
+        let hit = await page.ask("""
+            (() => {
+                for (const el of document.querySelectorAll('.s[data-s]')) {
+                    for (const r of el.getClientRects()) {
+                        const y = r.top + r.height / 2;
+                        if (y < innerHeight * 0.4 || y > innerHeight * 0.6) continue;
+                        for (let x = innerWidth * 0.35; x < innerWidth * 0.65; x += 8) {
+                            if (x > r.left && x < r.right && yy.wordAt(x, y)) return [x, y];
+                        }
+                    }
+                }
+            })()
+            """) as? [Double]
+        let xy = try XCTUnwrap(hit)
+        return page.webView.convert(CGPoint(x: xy[0], y: xy[1]), to: nil)
+    }
 
-            // Send AppKit events through WebKit. At 3× the driver would move the document more
-            // than the reader's 4px tap tolerance during an ordinary click.
-            web.mouseDown(with: try mouse(.leftMouseDown))
-            let down = await pager.autoScrollGeometry()?.y
-            try await Task.sleep(for: .milliseconds(180))
-            web.mouseUp(with: try mouse(.leftMouseUp))
-            let up = await pager.autoScrollGeometry()?.y
-            XCTAssertNotNil(down)
-            XCTAssertEqual(up, down)
-            let delivered = ContinuousClock.now + .seconds(2)
-            while !model.autoPage.panel, ContinuousClock.now < delivered {
-                try await Task.sleep(for: .milliseconds(30))
+    private func mouse(_ type: NSEvent.EventType, on page: SectionPage, at point: CGPoint, count: Int = 1) throws {
+        let web = page.webView
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: try XCTUnwrap(web.window).windowNumber, context: nil, eventNumber: 1, clickCount: count,
+            pressure: type == .leftMouseDown ? 1 : 0
+        ))
+        if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+    }
+
+    private func assertCentrePause(_ model: ReaderModel, _ page: SectionPage) async throws {
+        let point = try await centreText(in: page)
+        try mouse(.leftMouseDown, on: page, at: point)
+        // At 3× the driver would otherwise move more than the reader's 4px tap tolerance.
+        let down = await page.ask("scrollY") as? Int
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(model.autoPage.mode, .running)
+        let released = ContinuousClock.now
+        try mouse(.leftMouseUp, on: page, at: point)
+        while !model.autoPage.panel, ContinuousClock.now < released + .seconds(1) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let latency = released.duration(to: .now)
+        print("AutoPage \(model.pager.mode) mouseUp to panel: \(latency)")
+        XCTAssertLessThan(latency, .milliseconds(150))
+        XCTAssertEqual(model.autoPage.mode, .paused)
+        XCTAssertTrue(model.autoPage.panel)
+        XCTAssertNil(model.lookup)
+        let running = await page.ask(autoPageFlag) as? Bool
+        XCTAssertEqual(running, false)
+        let up = await page.ask("scrollY") as? Int
+        XCTAssertNotNil(down)
+        XCTAssertEqual(up, down)
+    }
+
+    func testCentreClickPausesMovingWebViewAndOpensPanel() async throws {
+        try await withReader(autoScroll: true) { model, page in
+            try await assertCentrePause(model, page)
+            XCTAssertEqual(model.pager.mode, .scrolled)
+        }
+    }
+
+    func testCentreClickPausesPaginatedTextAndOpensPanel() async throws {
+        try await withReader { model, page in
+            model.beginAutoReading(AutoPageOptions())
+            try await assertCentrePause(model, page)
+            XCTAssertEqual(model.pager.mode, .paginated)
+        }
+    }
+
+    func testStoppedReaderStillTranslatesOneSentenceOnDoubleClick() async throws {
+        try await withReader { model, page in
+            // Exercise the real translation request without calling a translation service.
+            for var provider in try model.core.translateProviders() where provider.enabled {
+                provider.enabled = false
+                _ = try model.core.saveTranslateProvider(provider: provider)
             }
-            XCTAssertEqual(model.autoPage.mode, .paused)
-            XCTAssertTrue(model.autoPage.panel)
-            XCTAssertEqual(pager.mode, .scrolled)
+            model.beginAutoReading(AutoPageOptions())
+            model.autoPage.stop()
+            let point = try await centreText(in: page)
+            for count in 1...2 {
+                try mouse(.leftMouseDown, on: page, at: point, count: count)
+                try mouse(.leftMouseUp, on: page, at: point, count: count)
+            }
+            let deadline = ContinuousClock.now + .seconds(1)
+            while model.sentenceTranslation == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(model.sentenceTranslation?.text, paragraph)
+            XCTAssertNil(model.lookup)
+            XCTAssertFalse(model.autoPage.panel)
         }
     }
 
     func testManualScrollInCentreIsNotATapAndAutoScrollResumes() async throws {
-        try await withScrollingReader { model, page in
+        try await withReader(autoScroll: true) { model, page in
             // Keep the pointer still but move the document, as a scroll view can do. The
             // reader's normal scroll rejection must still win over the centre-tap action.
             let positions = await page.ask("""

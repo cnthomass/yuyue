@@ -711,6 +711,7 @@ final class ReaderPager: PlatformView {
                 // saved mode. Apply the session layout before positioning the section.
                 if autoOwner?.autoPage.options != nil {
                     page.call("yy.applySettings(s)", ["s": layoutSettings(for: geometry())])
+                    sendAutoPageMode(to: page)
                 }
                 let uiTag = AppLanguage.running == .en ? "en" : AppLanguage.running == .zhHant ? "zh-Hant" : "zh"
                 page.call("yy.setUi(u)", ["u": uiTag])
@@ -4081,6 +4082,16 @@ extension SectionPage {
 extension ReaderPager {
     /// The model that owns this pager, when it is the reader's delegate.
     var autoOwner: ReaderModel? { delegate as? ReaderModel }
+
+    /// Include preloaded neighbours so the first click after crossing a chapter uses the same rules.
+    func syncAutoPageMode() {
+        slots.forEach(sendAutoPageMode)
+    }
+
+    private func sendAutoPageMode(to page: SectionPage) {
+        page.call("document.documentElement.toggleAttribute('data-yy-auto-page', running)",
+                  ["running": autoOwner?.autoPage.mode == .running])
+    }
 
     /// What the current page is showing, measured in the page itself (counts and fractions only).
     func autoScreen(columns: Int) async -> AutoPageSample? {

@@ -132,7 +132,10 @@ enum AutoPageStep: Equatable {
 final class AutoPage {
     enum Mode { case off, running, paused }
 
-    var mode: Mode = .off
+    private(set) var mode: Mode = .off {
+        didSet { if mode != oldValue { onModeChange?() } }
+    }
+    @ObservationIgnored var onModeChange: (() -> Void)?
     var panel = false
     var touching = false
     var options: AutoPageOptions?

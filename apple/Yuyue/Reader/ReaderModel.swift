@@ -469,6 +469,7 @@ final class ReaderModel {
             self?.activeSideMargin = CGFloat(margin)
         }
         pager.delegate = self
+        autoPage.onModeChange = { [weak pager] in pager?.syncAutoPageMode() }
         autoPage.onStop = { [weak self] in self?.restoreManualLayout() }
         if let player {
             player.recording = Audiobooks.shared?.recording(for: bookID)
