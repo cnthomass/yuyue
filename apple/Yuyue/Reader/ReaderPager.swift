@@ -707,6 +707,11 @@ final class ReaderPager: PlatformView {
         switch m.type {
         case .ready, .layout:
             if m.type == .ready {
+                // Newly loaded sections (including preloaded neighbours) start with the book's
+                // saved mode. Apply the session layout before positioning the section.
+                if autoOwner?.autoPage.options != nil {
+                    page.call("yy.applySettings(s)", ["s": layoutSettings(for: geometry())])
+                }
                 let uiTag = AppLanguage.running == .en ? "en" : AppLanguage.running == .zhHant ? "zh-Hant" : "zh"
                 page.call("yy.setUi(u)", ["u": uiTag])
                 sendStepMode(to: page)
@@ -1767,15 +1772,17 @@ final class ReaderPager: PlatformView {
                 self?.onGeometryChanged?(cols, margin)
             }
         }
-        let all = settings.merging(Self.settings(for: g)) { $1 }
+        // The pager's effective mode can temporarily differ from ReaderSettings.mode.
+        let all = settings.merging(layoutSettings(for: g)) { $1 }
         for page in slots {
             page.call("yy.applySettings(s)", ["s": all])
-            if mode == .scrolled { syncContinuousNeighbors(for: page) }
+            if mode == .scrolled, page === current { syncContinuousNeighbors(for: page) }
         }
     }
 
-    private static func settings(for g: PageGeometry) -> [String: Any] {
-        ["margin": g.margin, "marginShift": g.marginShift, "top": g.top, "bottom": g.bottom, "cols": Int(g.columns),
+    private func layoutSettings(for g: PageGeometry) -> [String: Any] {
+        ["mode": mode == .scrolled ? "scrolled" : "paginated",
+         "margin": g.margin, "marginShift": g.marginShift, "top": g.top, "bottom": g.bottom, "cols": Int(g.columns),
          "paging": g.paging == .native ? "native" : "snap", "motion": g.reducedMotion ? "reduced" : "full",
          "eink": EInk.on, "einkGray": EInk.grayscaleImages]
     }
@@ -4048,7 +4055,9 @@ extension ReaderPager {
     /// What the current page is showing, measured in the page itself (counts and fractions only).
     func autoScreen(columns: Int) async -> AutoPageSample? {
         guard let cur = current, cur.isReady else { return nil }
-        guard let raw = await cur.ask("yy.autoScreen(c)", ["c": columns]) as? [String: Any] else { return nil }
+        let generation = cur.generation
+        guard let raw = await cur.ask("yy.autoScreen(c)", ["c": columns]) as? [String: Any],
+              cur === current, cur.generation == generation else { return nil }
         let units = (raw["units"] as? NSNumber)?.intValue ?? 0
         let images = (raw["images"] as? NSNumber)?.intValue ?? 0
         let bottom = (raw["bottom"] as? NSNumber)?.doubleValue ?? 1_000_000
@@ -4073,7 +4082,8 @@ extension ReaderPager {
     func autoWaitReady(scroll: Bool, timeout: Duration) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if let cur = current, cur.isReady, !cur.webView.isHidden, webViewWindowVisible,
+            if let cur = current, cur.isReady, !cur.settling, webViewWindowVisible,
+               mode == (scroll ? .scrolled : .paginated),
                !scroll || autoScrollReady {
                 return true
             }
@@ -4129,22 +4139,19 @@ extension ReaderPager {
     /// Where the scrolled page is, how far it can go, and how tall one screen is.
     func autoScrollGeometry() async -> (y: Double, maxY: Double, height: Double)? {
         guard let cur = current, cur.isReady, mode == .scrolled else { return nil }
+        // A paginated document also reports maxY == 0. Never treat that as a section end.
         guard let raw = await cur.ask(
-            "({y: window.scrollY, maxY: Math.max(0, document.scrollingElement.scrollHeight - window.innerHeight), height: window.innerHeight})"
-        ) as? [String: Any] else { return nil }
-        let y = (raw["y"] as? NSNumber)?.doubleValue ?? 0
-        let maxY = (raw["maxY"] as? NSNumber)?.doubleValue ?? 0
-        let height = max(1, (raw["height"] as? NSNumber)?.doubleValue ?? 1)
-        return (y, maxY, height)
+            """
+            document.documentElement.dataset.yyMode === 'scrolled' && document.scrollingElement
+                ? [window.scrollY, document.scrollingElement.scrollHeight, window.innerHeight] : null
+            """
+        ) as? [Double], raw.count == 3, raw[2] > 0, cur === current else { return nil }
+        return (raw[0], max(0, raw[1] - raw[2]), raw[2])
     }
 
-    func autoScrollY() async -> Double? {
-        await autoScrollGeometry()?.y
-    }
-
-    func autoScrollTo(y: Double) async {
-        guard let cur = current, cur.isReady else { return }
-        cur.call("window.scrollTo(0, yy)", ["yy": y])
+    func autoScrollTo(y: Double) {
+        guard autoScrollReady else { return }
+        current?.call("window.scrollTo(0, y)", ["y": y])
     }
 
     /// At the bottom of the current section: hand over to the next one through the built-in

@@ -49,6 +49,12 @@ struct AutoPageLine: Equatable {
     var left: Double
     var right: Double
     var bottom: Double
+
+    /// DOM fractions already include the page insets. SwiftUI supplies the same viewport in points.
+    func underline(in viewport: CGSize) -> (start: CGPoint, end: CGPoint) {
+        let y = bottom * viewport.height + 1
+        return (CGPoint(x: left * viewport.width, y: y), CGPoint(x: right * viewport.width, y: y))
+    }
 }
 
 struct AutoPageSample: Equatable {
@@ -208,20 +214,20 @@ extension AutoPage {
         else { return }
         let token = auto.generation
         func active() -> Bool {
-            auto.mode == .running && !auto.touching && auto.generation == token && !auto.panel &&
+            !Task.isCancelled && auto.mode == .running && !auto.touching && auto.generation == token && !auto.panel &&
                 !model.autoPageBusy && !model.isPlaying && model.effectiveMode == (options.scroll ? .scrolled : .paginated)
         }
         let keepAwake = AutoPageAwake()
         defer { keepAwake.end() }
         // Let the new viewport and the current WebView come up, including a chapter reload.
         try? await Task.sleep(for: .milliseconds(options.scroll && auto.released ? 1_000 : 240))
-        auto.released = false
         guard active() else { return }
+        auto.released = false
         let pager = model.pager
         guard await pager.autoWaitReady(scroll: options.scroll, timeout: .seconds(8)), active(),
               let sample = await pager.autoScreen(columns: model.activeColumns), active()
         else {
-            if token == auto.generation { auto.pause() }
+            if active() { auto.pause() }
             return
         }
         auto.sample = sample
@@ -270,7 +276,7 @@ extension AutoPage {
     private static func sleepUnlessInvalidated(_ auto: AutoPage, token: Int, seconds: Double) async {
         let until = Date().addingTimeInterval(seconds)
         while Date() < until {
-            if auto.mode != .running || auto.generation != token || auto.touching || auto.panel { return }
+            if Task.isCancelled || auto.mode != .running || auto.generation != token || auto.touching || auto.panel { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -280,10 +286,15 @@ extension AutoPage {
     private static func runScroll(
         _ pager: ReaderPager, options: AutoPageOptions, first: AutoPageSample, active: () -> Bool
     ) async {
-        let startPage = pager.current
-        func still() -> Bool { active() && pager.current === startPage }
+        guard let startPage = pager.current else { return }
+        let generation = startPage.generation
+        func still() -> Bool { active() && pager.current === startPage && startPage.generation == generation }
         var sample = first
-        var y = await pager.autoScrollY() ?? 0
+        guard let initial = await pager.autoScrollGeometry() else {
+            if still() { pauseFromDriver(pager) }
+            return
+        }
+        var y = initial.y
         var sampledAt = y
         var last = Date()
         var waitingSince: Date?
@@ -293,13 +304,18 @@ extension AutoPage {
             let now = Date()
             let dt = min(0.064, max(0, now.timeIntervalSince(last)))
             last = now
-            guard let pos = await pager.autoScrollGeometry() else { return }
+            guard let pos = await pager.autoScrollGeometry() else {
+                if still() { pauseFromDriver(pager) }
+                return
+            }
+            guard still() else { return }
             if abs(y - pos.y) > 2 { y = pos.y }
             if abs(pos.y - sampledAt) >= pos.height / 2 && (options.smart || options.minutes == AutoPageOptions.chapterEnd) {
-                if let measured = await pager.autoScreen(columns: 1), still() {
+                if let measured = await pager.autoScreen(columns: 1) {
                     sample = measured
                     sampledAt = pos.y
                 }
+                guard still() else { return }
             }
             let chapterLimit = sampledAt + (sample.chapterBottom - 1) * pos.height
             let limit = options.minutes == AutoPageOptions.chapterEnd
@@ -321,7 +337,7 @@ extension AutoPage {
             } else {
                 waitingSince = nil
                 y = min(limit, y + pos.height * dt / options.duration(for: sample))
-                await pager.autoScrollTo(y: y)
+                pager.autoScrollTo(y: y)
             }
         }
     }
@@ -367,35 +383,36 @@ struct AutoPageOverlay: View {
         let auto = model.autoPage
         if let options = auto.options, auto.mode == .running, !auto.touching, !auto.panel,
            let sample = auto.sample, let started = auto.startedAt {
-            TimelineView(.periodic(from: .now, by: 0.05)) { context in
-                let duration = max(0.1, options.duration(for: sample))
-                let elapsed = context.date.timeIntervalSince(started)
-                let fraction = min(1, max(0, elapsed / duration))
-                let remainingMs = max(0, duration - elapsed)
-                ZStack(alignment: .bottom) {
-                    if options.scroll {
-                        if options.guide != .none {
-                            GeometryReader { geo in
-                                let margin = model.activeSideMargin
-                                Path { p in
-                                    p.move(to: CGPoint(x: margin, y: geo.size.height * 0.42))
-                                    p.addLine(to: CGPoint(x: geo.size.width - margin, y: geo.size.height * 0.42))
-                                }
-                                .stroke(options.guide.ink, lineWidth: 1.5)
-                            }
-                            .allowsHitTesting(false)
+            if options.scroll {
+                // Only the document moves. The fixed guide needs no periodic redraws.
+                if options.guide != .none {
+                    GeometryReader { geo in
+                        let page = model.pager.geometry()
+                        let y = geo.size.height * 0.42
+                        Path { p in
+                            p.move(to: CGPoint(x: page.margin + page.marginShift, y: y))
+                            p.addLine(to: CGPoint(x: geo.size.width - page.margin + page.marginShift, y: y))
                         }
-                    } else {
+                        .stroke(options.guide.ink, lineWidth: 1.5)
+                    }
+                }
+            } else {
+                TimelineView(.periodic(from: .now, by: 0.05)) { context in
+                    let duration = max(0.1, options.duration(for: sample))
+                    let elapsed = context.date.timeIntervalSince(started)
+                    let fraction = min(1, max(0, elapsed / duration))
+                    let remainingMs = max(0, duration - elapsed)
+                    ZStack(alignment: .bottom) {
                         if options.guide != .none, !sample.lines.isEmpty {
                             let line = sample.lines[min(sample.lines.count - 1, Int(fraction * Double(sample.lines.count)))]
                             GeometryReader { geo in
+                                let segment = line.underline(in: geo.size)
                                 Path { p in
-                                    p.move(to: CGPoint(x: line.left * geo.size.width, y: line.bottom * geo.size.height + 1))
-                                    p.addLine(to: CGPoint(x: line.right * geo.size.width, y: line.bottom * geo.size.height + 1))
+                                    p.move(to: segment.start)
+                                    p.addLine(to: segment.end)
                                 }
                                 .stroke(options.guide.ink, lineWidth: 1.5)
                             }
-                            .allowsHitTesting(false)
                         }
                         if options.hint == .line {
                             GeometryReader { geo in
@@ -404,7 +421,6 @@ struct AutoPageOverlay: View {
                                     .frame(width: geo.size.width * fraction, height: 2)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             }
-                            .allowsHitTesting(false)
                         }
                         if remainingMs > 0, options.hint == .seconds || (options.hint == .lastThree && remainingMs <= 3) {
                             Text("\(Int(ceil(remainingMs)))")
@@ -415,7 +431,6 @@ struct AutoPageOverlay: View {
                                 .background(model.paperTokens.bg.opacity(0.92), in: .rect(cornerRadius: 10))
                                 .padding(.trailing, 18).padding(.bottom, 34)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
-                                .allowsHitTesting(false)
                         }
                     }
                 }

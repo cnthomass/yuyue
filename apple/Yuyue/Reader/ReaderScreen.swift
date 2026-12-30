@@ -450,7 +450,6 @@ private struct ReaderContent: View {
 
     var body: some View {
         pages
-            .overlay { AutoPageOverlay(model: model).allowsHitTesting(false).ignoresSafeArea() }
             .task(id: autoTaskKey) { await AutoPage.run(model) }
             .task(id: autoTimerKey) { await runAutoTimer() }
             .sheet(isPresented: Binding(get: { model.autoPage.panel }, set: { model.autoPage.panel = $0 })) {
@@ -713,6 +712,7 @@ private struct ReaderContent: View {
         return GeometryReader { g in
             // The pager lays out in unmirrored UIKit coordinates.
             PagerView(pager: model.pager, spread: wide, fold: wide ? InnerDisplay.fold(in: g, layoutDirectionBehavior: .fixed) : nil)
+                .overlay(alignment: .bottom) { AutoPageOverlay(model: model).allowsHitTesting(false) }
                 .padding(.leading, stepLeading)
                 .padding(.trailing, stepTrailing)
                 .animation(YYMotion.reduce ? nil : .spring(duration: 0.28, bounce: 0), value: stepLeading)

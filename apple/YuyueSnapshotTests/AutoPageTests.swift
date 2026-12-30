@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 @testable import Yuyue
 
 /// 自动翻页: pacing arithmetic and the session state machine (mirrors Android's AutoPageTest and
@@ -93,6 +96,89 @@ final class AutoPageTests: XCTestCase {
             XCTAssertFalse(g.title.isEmpty)
         }
     }
+
+    func testUnderlineUsesViewportPointsWithoutAddingInsetsOrBackingScale() {
+        let viewport = CGSize(width: 1200, height: 800)
+        let left = AutoPageLine(left: 0.1, right: 0.4, bottom: 0.75).underline(in: viewport)
+        XCTAssertEqual(left.start, CGPoint(x: 120, y: 601))
+        XCTAssertEqual(left.end, CGPoint(x: 480, y: 601))
+        let right = AutoPageLine(left: 0.6, right: 0.9, bottom: 0.125).underline(in: viewport)
+        XCTAssertEqual(right.start, CGPoint(x: 720, y: 101))
+        XCTAssertEqual(right.end, CGPoint(x: 1080, y: 101))
+    }
+
+    #if os(macOS) && DEBUG
+    func testTemporaryScrollMovesVisibleTextAndRestoresPagination() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let defaults = UserDefaults.standard
+        let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var args = original
+        args["debugLibrary"] = dir.path(percentEncoded: false)
+        args["debugNoKeychain"] = true
+        defaults.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let library = try Library()
+        let file = dir.appending(path: "Scroll.md")
+        let paragraph = "The morning light reached the harbour and the water reflected the sky."
+        try Array(repeating: paragraph, count: 100).joined(separator: "\n\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+        let book = try library.core.importBook(path: file.path(percentEncoded: false))
+        let model = ReaderModel(library: library, bookID: book.id)
+        let pager = model.pager
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = pager
+        window.orderFront(nil)
+        defer {
+            model.close()
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        let ready = await pager.autoWaitReady(scroll: false, timeout: .seconds(8))
+        XCTAssertTrue(ready)
+        let page = try XCTUnwrap(pager.current)
+        let mode = "document.documentElement.dataset.yyMode"
+        let before = await page.ask(mode) as? String
+        XCTAssertEqual(before, "paginated")
+
+        model.beginAutoReading(AutoPageOptions(smart: false, speed: 30, scroll: true))
+        let during = await page.ask(mode) as? String
+        XCTAssertEqual(during, "scrolled")
+        XCTAssertEqual(model.settings.mode, .paginated)
+        let start = await pager.autoScrollGeometry()
+        let initial = try XCTUnwrap(start)
+        XCTAssertGreaterThan(initial.maxY, initial.height)
+
+        let driver = Task { await AutoPage.run(model) }
+        defer { driver.cancel() }
+        let deadline = ContinuousClock.now + .seconds(4)
+        var y = initial.y
+        while y < initial.y + 10, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            y = await pager.autoScrollGeometry()?.y ?? 0
+        }
+        XCTAssertGreaterThan(y, initial.y)
+        XCTAssertTrue(pager.current === page)
+        let sample = await pager.autoScreen(columns: 1)
+        XCTAssertGreaterThan(try XCTUnwrap(sample).units, 0)
+        driver.cancel()
+        await driver.value
+
+        // A new document is served with the stored mode while the temporary session is active.
+        pager.reload()
+        let reloaded = await pager.autoWaitReady(scroll: true, timeout: .seconds(8))
+        XCTAssertTrue(reloaded)
+        let afterReload = await pager.current?.ask(mode) as? String
+        XCTAssertEqual(afterReload, "scrolled")
+        model.autoPage.stop()
+        let restored = await pager.current?.ask(mode) as? String
+        XCTAssertEqual(restored, "paginated")
+        XCTAssertEqual(pager.mode, .paginated)
+    }
+    #endif
 }
 
 private extension AutoPageOptions {

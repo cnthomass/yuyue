@@ -658,6 +658,8 @@ struct MacReaderView: View {
     private var page: some View {
         ZStack {
             PagerView(pager: model.pager)
+                // yy.autoScreen measures the WebView, excluding the toolbar and any docked panel.
+                .overlay(alignment: .bottom) { AutoPageOverlay(model: model).allowsHitTesting(false) }
             ZStack {
                 if model.listenOnly { ListenOnlyCover(model: model).transition(.opacity) }
             }
