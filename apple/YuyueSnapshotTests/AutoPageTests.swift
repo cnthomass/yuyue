@@ -339,6 +339,7 @@ final class AutoPageTests: XCTestCase {
     #endif
 }
 
+@MainActor
 private extension AutoPageOptions {
     func with(smart: Bool? = nil, rate: Int? = nil, speed: Int? = nil, minutes: Int? = nil) -> AutoPageOptions {
         var o = self
