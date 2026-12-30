@@ -1469,9 +1469,10 @@ public sealed partial class LibraryView
         if (!string.IsNullOrWhiteSpace(authors)) metaParts.Add(authors);
         if (selectedSummary is not null)
         {
+            double displayProgress = Math.Clamp(Math.Max(selectedSummary.Progress, selectedSummary.FurthestProgress), 0.0, 1.0);
             metaParts.Add(selectedSummary.Status == ReadingStatus.Finished
                 ? L10n.T("已读完")
-                : L10n.T($"已读 {(int)Math.Round(Math.Clamp(selectedSummary.Progress, 0.0, 1.0) * 100)}%"));
+                : L10n.T($"已读 {(int)Math.Round(displayProgress * 100)}%"));
         }
         metaParts.Add(selectedBookIndex.ThoughtCount > 0
             ? L10n.T($"{selectedBookIndex.TotalMarks} 条标注 · {selectedBookIndex.ThoughtCount} 条想法")
@@ -3242,9 +3243,10 @@ public sealed partial class LibraryView
                     Grid.SetColumn(left, 0);
                     bRow.Children.Add(left);
 
+                    double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
                     string rightText = book.Status == ReadingStatus.Finished
                         ? L10n.T("已读完")
-                        : $"{(int)Math.Round(Math.Clamp(book.Progress, 0f, 1f) * 100)}%";
+                        : $"{(int)Math.Round(displayProgress * 100)}%";
                     var rTb = new TextBlock { Text = rightText, FontSize = 11, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center };
                     Grid.SetColumn(rTb, 1);
                     bRow.Children.Add(rTb);

@@ -154,6 +154,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         _library.SystemIntegration.PlaybackStateChanged += OnPlaybackStateChanged;
         _library.Updates.StateChanged += OnUpdateStateChanged;
+        _library.Sync.StatusChanged += OnSyncStatusChanged;
+        _syncFooterTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(30) };
+        _syncFooterTimer.Tick += (_, _) => { if (!_disposed) UpdateSyncFooter(); };
+        _syncFooterTimer.Start();
         RootGrid.SizeChanged += (_, args) =>
         {
             double w = args.NewSize.Width;
@@ -202,6 +206,16 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private DispatcherTimer? _inlineFilterTimer;
     private DispatcherTimer? _coverZoomTimer;
     private DispatcherTimer? _scrollerResizeTimer;
+    private DispatcherTimer? _syncFooterTimer;
+
+    private void OnSyncStatusChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_disposed) UpdateSyncFooter();
+        });
+    }
 
     public void OnTabActivated()
     {
@@ -732,19 +746,11 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             return;
         }
         SyncStatusDot.Fill = ThemeHelper.Brush(p.Ok);
-        SyncFooterLabel.Text = _library.Prefs.LastSyncedUnixMs is long ms
-            ? FormatRelativeSyncTime(ms)
-            : L10n.T("已开启同步");
-    }
-
-    private static string FormatRelativeSyncTime(long unixMs)
-    {
-        var dt = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime;
-        var span = DateTime.Now - dt;
-        if (span.TotalMinutes < 1) return L10n.T("刚刚同步");
-        if (span.TotalMinutes < 60) return L10n.T($"{(int)span.TotalMinutes} 分钟前同步");
-        if (dt.Date == DateTime.Today) return L10n.T($"今天 {dt:HH:mm} 同步");
-        return L10n.T($"{dt:M月d日} 同步");
+        SyncFooterLabel.Text = _library.Sync.LastSynced is { } syncedAt
+            ? L10n.T(SyncService.FormatRelativeSyncTime(syncedAt))
+            : (_library.Prefs.LastSyncedUnixMs is long ms && ms > 0
+                ? L10n.T(SyncService.FormatRelativeSyncTime(ms))
+                : L10n.T("已开启同步"));
     }
 
     private bool IsBooksSection() =>
@@ -1060,8 +1066,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 ? q.OrderBy(b => b.Authors.FirstOrDefault() ?? "", StringComparer.CurrentCultureIgnoreCase)
                 : q.OrderByDescending(b => b.Authors.FirstOrDefault() ?? "", StringComparer.CurrentCultureIgnoreCase),
             "progress" => _sortAsc
-                ? q.OrderBy(b => b.Progress)
-                : q.OrderByDescending(b => b.Progress),
+                ? q.OrderBy(b => Math.Max(b.Progress, b.FurthestProgress))
+                : q.OrderByDescending(b => Math.Max(b.Progress, b.FurthestProgress)),
             "added" => _sortAsc
                 ? q.OrderBy(b => b.AddedAt)
                 : q.OrderByDescending(b => b.AddedAt),
@@ -1164,7 +1170,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        int pct = (int)Math.Round(Math.Clamp(book.Progress, 0f, 1f) * 100);
+        double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
+        int pct = (int)Math.Round(displayProgress * 100);
 
         // Airy Windows 11 Fluent 2 elevated warm paper card (subtle cover-tinted ambient wash, never heavy dark mud)
         var card = new Border
@@ -1209,7 +1216,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
 
-        double frac = Math.Clamp(book.Progress, 0.02, 1.0);
+        double frac = Math.Clamp(displayProgress, 0.02, 1.0);
         var barHost = new Grid
         {
             Height = 3.5,
@@ -1388,7 +1395,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         bool selected = _selectedBookIds.Contains(book.Id);
         bool highlighted = string.Equals(_highlightedBookId, book.Id, StringComparison.OrdinalIgnoreCase);
-        int pct = (int)Math.Round(Math.Clamp(book.Progress, 0f, 1f) * 100);
+        double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
+        int pct = (int)Math.Round(displayProgress * 100);
 
         var tile = new Border
         {
@@ -1712,7 +1720,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         {
             bool selected = _selectedBookIds.Contains(book.Id);
             bool highlighted = string.Equals(_highlightedBookId, book.Id, StringComparison.OrdinalIgnoreCase);
-            int pct = (int)Math.Round(Math.Clamp(book.Progress, 0f, 1f) * 100);
+            double displayProgress = Math.Clamp(Math.Max(book.Progress, book.FurthestProgress), 0.0, 1.0);
+        int pct = (int)Math.Round(displayProgress * 100);
 
             var rowBorder = new Border
             {
@@ -1809,7 +1818,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             track.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Width = Math.Round(66 * Math.Clamp(book.Progress, 0f, 1f)),
+                Width = Math.Round(66 * displayProgress),
                 CornerRadius = new CornerRadius(2),
                 Background = ThemeHelper.Brush(tc.Accent),
             });
@@ -3018,8 +3027,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _inlineFilterTimer?.Stop();
         _coverZoomTimer?.Stop();
         _scrollerResizeTimer?.Stop();
+        _syncFooterTimer?.Stop();
         _library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
         _library.Updates.StateChanged -= OnUpdateStateChanged;
+        _library.Sync.StatusChanged -= OnSyncStatusChanged;
         try { _podcastBuilder.Dispose(); } catch { }
     }
 }

@@ -254,31 +254,33 @@ struct SyncSettings: View {
     // MARK: Status
 
     private var status: some View {
-        SettingsCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    statusIcon
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(headline).font(.yy(size: 13.5, weight: .semibold)).foregroundStyle(YYColor.t1)
-                        Text(subline).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-                    }
-                    Spacer()
-                    if sync.isOn {
-                        Button { sync.now(force: true) } label: {
-                            Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.yy(size: 12, weight: .semibold))
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        statusIcon
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(headline).font(.yy(size: 13.5, weight: .semibold)).foregroundStyle(YYColor.t1)
+                            Text(subline).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                         }
-                        .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
-                        .disabled(sync.state == .syncing)
+                        Spacer()
+                        if sync.isOn {
+                            Button { sync.now(force: true) } label: {
+                                Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
+                                    .font(.yy(size: 12, weight: .semibold))
+                            }
+                            .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                            .disabled(sync.state == .syncing)
+                        }
+                    }
+                    if !sync.devices.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 8)], spacing: 8) {
+                            ForEach(sync.devices, id: \.id) { device($0) }
+                        }
                     }
                 }
-                if !sync.devices.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 8)], spacing: 8) {
-                        ForEach(sync.devices, id: \.id) { device($0) }
-                    }
-                }
+                .padding(16)
             }
-            .padding(16)
         }
     }
 
@@ -354,8 +356,8 @@ struct SyncSettings: View {
     }
 
     private func detail(of d: DeviceInfo) -> String {
-        if d.thisDevice { return String(localized: "刚刚") }
-        guard let at = d.lastAt else { return String(localized: "暂无阅读记录") }
+        if d.thisDevice { return sync.lastSynced.map(Sync.ago) ?? String(localized: "已连接") }
+        guard let at = d.syncedAt ?? d.lastAt else { return String(localized: "尚未同步") }
         let when = Sync.ago(Date(timeIntervalSince1970: Double(at) / 1000))
         guard let book = library.books.first(where: { $0.id == d.lastBook }) else { return when }
         let percent = d.lastFraction.map { " \(Int(($0 * 100).rounded()))%" } ?? ""

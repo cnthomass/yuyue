@@ -74,6 +74,49 @@ object ClonedVoices {
     fun deleteById(id: String) {
         if (::dir.isInitialized) File(dir, id).deleteRecursively()
         CardVoice.Engine.invalidateCard(id)
+        PokkaEngineHost.invalidateMemCache()
+    }
+
+    fun pokkaVoiceFile(id: String): File {
+        val base = if (::dir.isInitialized) dir else File(app.yuyue.YuyueApp.instance.filesDir, "clones")
+        return File(File(base, id), "pokka.pkv")
+    }
+
+    fun hasLocalPokkaVoice(id: String): Boolean =
+        runCatching { pokkaVoiceFile(id).isFile }.getOrDefault(false)
+
+    /** 使用本机 Pokka 编码器将参考声音卡的 `neutral.wav` 编码为离线 `.pkv` 声纹文件（无需参考文本）。 */
+    suspend fun compilePokkaVoice(core: YuyueCore, dataDir: File, cardId: String): UInt = withContext(Dispatchers.IO) {
+        if (PokkaModel.activeTier(dataDir) == null) {
+            throw IllegalStateException(t("Pokka 离线语音包尚未下载"))
+        }
+        val clipFile = runCatching { core.cardClipPath(null, cardId, uniffi.yuyue_core.CardStyle.NEUTRAL) }
+            .getOrNull()
+            ?.let(::File)
+            ?.takeIf { it.isFile }
+            ?: File(dataDir, "clones/$cardId/neutral.wav").takeIf { it.isFile }
+            ?: (if (::dir.isInitialized) File(dir, "$cardId/neutral.wav").takeIf { it.isFile } else null)
+            ?: throw IllegalStateException(t("未找到对应的本地克隆音频文件"))
+        val decoded = decodeAudioFile(core, clipFile)
+            ?: throw IllegalStateException(t("无法解析该音频文件，请更换其他音频重试"))
+        val outFile = pokkaVoiceFile(cardId)
+        outFile.parentFile?.mkdirs()
+        PokkaEngineHost.createVoice(
+            dataDir = dataDir,
+            samples = decoded.first,
+            sampleRate = decoded.second,
+            outPath = outFile.path,
+        )
+    }
+
+    fun resolvePokkaVoice(id: String, name: String, lang: String): PokkaClonedVoice? {
+        if (!hasLocalPokkaVoice(id) || !PokkaModel.isReadyToSpeak()) return null
+        return PokkaClonedVoice(
+            id = id,
+            name = name.ifBlank { id },
+            voiceFile = pokkaVoiceFile(id),
+            voiceLang = lang.ifBlank { "zh" },
+        )
     }
 
     fun alsoElevenLabs(id: String): Boolean = find(id)?.useElevenLabs ?: false

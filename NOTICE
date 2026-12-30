@@ -45,6 +45,17 @@ voice encoder (neutts-voice-encoder-q8_0.gguf) is licensed under Apache-2.0, its
 Japanese dictionary is licensed under BSD-3-Clause, and its built-in voice prompts
 derive from FLEURS (CC-BY-4.0) and Mozilla Common Voice (CC0 1.0).
 
+The Pokka 1.1 on-device multilingual speech synthesis models (bgub/pokka:
+Pokka Mini Q8 and Pokka Q8, powered by the pure-Rust pokka-core runtime and
+intone text frontend) are downloaded separately on demand for 15/25-language
+offline reading and local voice cloning. Pokka code and weights are licensed
+under Apache-2.0; Kyutai Mimi is licensed under CC-BY-4.0; built-in studio
+voices derive from AISHELL-3 (Apache-2.0), OpenTTS Ukrainian (Apache-2.0),
+Kyutai Unmute Voice Donation / Voice-Zero / Mana-TTS (CC0-1.0), and CSTR VCTK,
+LibriSpeech / Kyutai Enhanced Prompts, NVIDIA Hi-Fi TTS, Google FLEURS-R,
+Lux Japanese Speech Corpus, Czech Speech Combined, SIWIS French, Thorsten-Voice,
+IISc SYSPIN Hindi, and AI4Bharat Rasa (CC-BY-4.0).
+
 The Kokoro-82M-v1.1-zh lightweight neural speech synthesis model
 (hexgrad/Kokoro-82M-v1.1-zh, exported as csukuangfj/kokoro-int8-multi-lang-v1_1
 with Misaki Mandarin/English pronunciation lexicons) is downloaded separately for

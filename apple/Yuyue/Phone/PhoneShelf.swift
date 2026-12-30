@@ -1093,7 +1093,7 @@ struct PhoneShelf: View {
                         Text(author).font(.yy(size: 14)).foregroundStyle(YYColor.t2).lineLimit(1)
                     }
                     Spacer(minLength: 10)
-                    ProgressLine(value: book.progress, height: 4)
+                    ProgressLine(value: book.displayedProgress, height: 4)
                         .padding(.bottom, 6)
                     Text([book.percent, book.remaining].joined(separator: " · "))
                         .font(.yy(size: 13)).monospacedDigit()
@@ -1285,7 +1285,7 @@ struct PhoneShelf: View {
             ShelfStatusTag(
                 status: book.status,
                 text: library.shelfNote(book),
-                progress: book.progress,
+                progress: book.displayedProgress,
                 tint: tint,
                 fontSize: regular ? 12.5 : 11
             )
@@ -1605,14 +1605,14 @@ struct BookPreview: View {
                     }
                 }
                 HStack(spacing: 10) {
-                    if book.progress > 0, book.status != .finished {
-                        ProgressLine(value: book.progress, height: 2.5)
+                    if book.displayedProgress > 0, book.status != .finished {
+                        ProgressLine(value: book.displayedProgress, height: 2.5)
                     }
                     Text(book.remaining)
                         .font(.caption)
                         .foregroundStyle(YYColor.t2)
                         .fixedSize()
-                    if book.progress == 0 || book.status == .finished { Spacer(minLength: 0) }
+                    if book.displayedProgress == 0 || book.status == .finished { Spacer(minLength: 0) }
                 }
             }
         }

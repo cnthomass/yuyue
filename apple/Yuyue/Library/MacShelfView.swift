@@ -696,33 +696,35 @@ struct MacShelfView: View {
 
     /// 同步 at the foot of the sidebar; a click opens 设置 · 同步.
     private var syncStatus: some View {
-        let sync = library.sync
-        let (dot, text): (Color, String) = switch sync.state {
-        case .syncing: (tint.accent, String(localized: "正在同步…"))
-        case .failed: (YYColor.danger, String(localized: "同步未成功"))
-        case .idle where !sync.isOn: (YYColor.t3, String(localized: "尚未开启同步"))
-        case .idle: (YYColor.ok, syncPlace(sync.method) + " · " + syncedAgo(sync.lastSynced))
-        }
-        let devices = sync.isOn && sync.devices.count > 1 ? String(localized: "\(sync.devices.count) 台设备") : nil
-        return Button {
-            UserDefaults.standard.set(SettingsPage.sync.rawValue, forKey: "settings.page")
-            openSettings()
-        } label: {
-            HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 6, height: 6)
-                Text(text)
-                    .font(.yy(size: 11))
-                    .foregroundStyle(YYColor.t2)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if let devices {
-                    Text(devices).font(.yy(size: 10)).foregroundStyle(YYColor.t3)
-                }
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            let sync = library.sync
+            let (dot, text): (Color, String) = switch sync.state {
+            case .syncing: (tint.accent, String(localized: "正在同步…"))
+            case .failed: (YYColor.danger, String(localized: "同步未成功"))
+            case .idle where !sync.isOn: (YYColor.t3, String(localized: "尚未开启同步"))
+            case .idle: (YYColor.ok, syncPlace(sync.method) + " · " + syncedAgo(sync.lastSynced))
             }
-            .padding(8)
-            .contentShape(.rect)
+            let devices = sync.isOn && sync.devices.count > 1 ? String(localized: "\(sync.devices.count) 台设备") : nil
+            Button {
+                UserDefaults.standard.set(SettingsPage.sync.rawValue, forKey: "settings.page")
+                openSettings()
+            } label: {
+                HStack(spacing: 8) {
+                    Circle().fill(dot).frame(width: 6, height: 6)
+                    Text(text)
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let devices {
+                        Text(devices).font(.yy(size: 10)).foregroundStyle(YYColor.t3)
+                    }
+                }
+                .padding(8)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private func syncPlace(_ method: Sync.Method) -> String {
@@ -1689,7 +1691,7 @@ struct MacShelfView: View {
         let isSelected = selectedBooks.contains(book.id)
         let showCheck = selectingBooks || isSelected
         let shape = UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 5)
-        let progressNote = (showProgress && book.progress > 0) ? book.percent : nil
+        let progressNote = (showProgress && book.displayedProgress > 0) ? book.percent : nil
         return Button { handleShelfBookTap(book) } label: {
             ZStack(alignment: .bottom) {
                 FinishedStrip(book: book, size: CGSize(width: m.width, height: m.height), note: progressNote)
@@ -2026,7 +2028,7 @@ struct MacShelfView: View {
             ShelfStatusTag(
                 status: book.status,
                 text: library.shelfNote(book),
-                progress: book.progress,
+                progress: book.displayedProgress,
                 tint: tint,
                 fontSize: 10.5
             )
@@ -2972,7 +2974,7 @@ struct ReadingCard: View {
         }
         .font(.yy(size: 11).monospacedDigit())
         .lineLimit(1)
-        .contentTransition(.numericText(value: book.progress))
+        .contentTransition(.numericText(value: book.displayedProgress))
     }
 
     private func progressHairline(useTint: Bool) -> some View {
@@ -2981,11 +2983,11 @@ struct ReadingCard: View {
                 Capsule().fill(useTint ? Color.white.opacity(0.18) : (scheme == .dark ? Color.white.opacity(0.08) : Color(yy: YYRGBA(42, 43, 46, 0.06))))
                 Capsule()
                     .fill(useTint ? Color.white.opacity(0.88) : tint.fill)
-                    .frame(width: min(g.size.width, max(10, g.size.width * min(1, book.progress))))
+                    .frame(width: min(g.size.width, max(10, g.size.width * min(1, book.displayedProgress))))
             }
         }
         .frame(height: 2.5)
-        .animation(YYMotion.standard, value: book.progress)
+        .animation(YYMotion.standard, value: book.displayedProgress)
     }
 
     private func listenButton(useTint: Bool, tintBg: Color) -> some View {
@@ -3051,7 +3053,7 @@ struct ReadingCard: View {
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(1)
                     .padding(.bottom, 8)
-                ProgressLine(value: book.progress)
+                ProgressLine(value: book.displayedProgress)
                     .padding(.bottom, 10)
                 HStack(spacing: 6) {
                     // 有声书 has only 接着听, moving while it plays.

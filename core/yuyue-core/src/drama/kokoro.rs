@@ -118,24 +118,23 @@ pub fn set_model_dir(dir: &Path) -> usize {
     )
 }
 
-/// Splits long sentences into natural breath clauses (`≤ 68` Chinese chars or `≤ 52` English words)
+/// Splits long sentences into natural breath clauses (`≤ 32` Chinese chars or `≤ 52` English words)
 /// so each Kokoro pass stays comfortably inside the 510-token style embedding window and maintains
 /// crisp prosody without end-of-utterance rush.
 pub fn split_clauses(text: &str, lang: &str) -> Vec<String> {
-    phoneme::split_clauses(text, lang, 68, 52, 0)
+    phoneme::split_clauses(text, lang, 32, 52, 0)
 }
 
 const KOKORO_TOKENIZER: LexiconTokenizerConfig = LexiconTokenizerConfig {
     dropped_chars: &['「', '」', '『', '』', '《', '》', '（', '）', '[', ']', '‘', '’'],
-    space_around_cjk_latin: true,
     map_punct,
     append_pinyin: append_pinyin_kokoro,
     default_punct_ids: [4, 3, 5, 6, 1, 2],
-    max_tokens: Some(KOKORO_MAX_BUCKET - 1),
+    max_tokens: Some(KOKORO_MAX_BUCKET),
 };
 
 /// Tokenizes `text` into Kokoro inner phoneme token IDs (caller wraps with BOS/EOS `0` and selects
-/// style bucket `min(tokens.len(), 509)`). Caps output at `509` tokens so ONNX never exceeds `512`.
+/// style bucket `tokens.len() - 1`). Caps output at `510` tokens so ONNX never exceeds `512`.
 pub fn tokenize(text: &str, lang: &str) -> Vec<i64> {
     phoneme::tokenize_with_lexicon(kokoro_state(), text, lang, &KOKORO_TOKENIZER)
 }
@@ -516,6 +515,27 @@ mod tests {
             append_pinyin_kokoro(syl, &fake_tokens, &mut ids);
             assert!(ids.len() >= 2, "failed mapping syllable {syl}");
         }
+    }
+
+    #[test]
+    fn misaki_word_boundaries_keep_syllables_and_terminal_quotes_intact() {
+        // Exercise the real tokenizer without replacing the process-wide voice lexicon.
+        let mut lexicon = FlatLexicon::default();
+        let symbols = ["", ";", ":", ",", ".", "!", "?", "/", " ", "“", "”",
+                       "ㄐ", "阴", "ㄊ", "言", "ㄒ", "压", "ㄨ", "ㄋ", "ㄧ", "1", "3", "4", "a"];
+        for (id, sym) in symbols.iter().enumerate() {
+            lexicon.tokens.insert(sym.to_string(), id as u16);
+        }
+        let state = Mutex::new(lexicon);
+        let phones = |text| {
+            phoneme::tokenize_with_lexicon(&state, text, "zh", &KOKORO_TOKENIZER)
+                .into_iter().map(|id| symbols[id as usize]).collect::<String>()
+        };
+        assert_eq!(phones("今天下午"), "ㄐ阴1ㄊ言1/ㄒ压4ㄨ3.");
+        assert_eq!(phones("今天{你|ni3}下午"), "ㄐ阴1ㄊ言1/ㄋㄧ3/ㄒ压4ㄨ3.");
+        assert_eq!(phones("“你？”"), "“ㄋㄧ3?”");
+        assert_eq!(phones("你，  a  a你"), "ㄋㄧ3, a a ㄋㄧ3.");
+        assert_eq!(phones(&"a ".repeat(300)).len(), KOKORO_MAX_BUCKET);
     }
 
     #[test]

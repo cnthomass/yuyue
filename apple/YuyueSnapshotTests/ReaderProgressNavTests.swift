@@ -186,4 +186,77 @@ struct ReaderProgressNavTests {
         #expect(ReaderFooterMode.chapterRemain.next == .bookRemain)
         #expect(ReaderFooterMode.bookRemain.next == .bookPage)
     }
+
+    @MainActor @Test func `Chapters rows preserve permanent read state via furthestSection and furthestProgress`() {
+        let summary = BookSummary(
+            id: "b1",
+            title: "Test",
+            authors: [],
+            language: "zh",
+            format: .epub,
+            coverPath: nil,
+            addedAt: 0,
+            openedAt: 100,
+            finishedAt: nil,
+            progress: 0.1,
+            status: .reading,
+            collections: [],
+            readMinutes: 60,
+            listenMinutes: 60,
+            available: true,
+            page: 0,
+            record: false,
+            rating: nil,
+            comment: nil,
+            tags: [],
+            startedAt: nil,
+            furthestProgress: 0.99
+        )
+        let sections = (0..<3).map { i in
+            SectionSummary(
+                title: "第 \(i + 1) 章",
+                kind: .text,
+                linear: true,
+                continued: false,
+                lang: "zh",
+                sentences: 20,
+                units: 1000,
+                pages: 0
+            )
+        }
+        let toc = (0..<3).map { i in
+            TocItem(title: "第 \(i + 1) 章", depth: 0, section: UInt32(i), anchor: nil, sentence: nil)
+        }
+        let detail = BookDetail(summary: summary, start: 0, sections: sections, toc: toc, vertical: false)
+
+        // User flipped back to section 0 after having read through the end (furthestSection = 2, furthestProgress = 0.99).
+        let rows = Chapters.rows(detail, at: Position(section: 0, sentence: 2), furthestSection: 2, furthestProgress: 0.99)
+        #expect(rows.count == 3)
+        if case .current = rows[0].state {
+            // Expected: currently viewing chapter 1
+        } else {
+            Issue.record("Expected chapter 0 to be .current")
+        }
+        #expect(rows[1].state == .read)
+        #expect(rows[2].state == .read)
+        #expect(summary.displayedProgress == 0.99)
+    }
+
+    @Test func `Custom TTS advanced params signature and JSON object validation`() {
+        let def = CloudVoice.LocalAdvancedParams()
+        #expect(def.isDefault)
+        #expect(def.cacheSignature.isEmpty)
+
+        var custom = def
+        custom.responseFormat = .mp3
+        custom.languageMode = .custom
+        custom.customLanguage = "ja"
+        custom.extraBodyJSON = #"{"speed": 1.1}"#
+        #expect(!custom.isDefault)
+        #expect(!custom.cacheSignature.isEmpty)
+        #expect(custom.cacheSignature == custom.cacheSignature)
+        #expect(CloudVoice.parseJSONObject(custom.extraBodyJSON) != nil)
+        #expect(CloudVoice.parseJSONObject("not-json") == nil)
+        #expect(CloudVoice.parseJSONObject("[1, 2]") == nil)
+    }
 }

@@ -824,6 +824,14 @@ final class SettingsLog {
         }
     }
 
+    private static func voiceWatched(for key: String) -> Watched {
+        let tag = String(key.dropFirst("player.voice.".count))
+        let label = VoiceBook(rawValue: tag)?.title ?? tag
+        return Watched(title: String(localized: "\(label)声音"), kind: .string, standard: .string("")) {
+            if case .string(let s) = $0, !s.isEmpty { Voices.find(s)?.name ?? s } else { String(localized: "自动") }
+        }
+    }
+
     private static func read() -> [String: Value] {
         let d = UserDefaults.standard
         var now: [String: Value] = [:]
@@ -836,6 +844,9 @@ final class SettingsLog {
             case .string: now[key] = (object as? String).map(Value.string) ?? Value.none
             }
         }
+        for key in d.dictionaryRepresentation().keys where key.hasPrefix("player.voice.") && now[key] == nil && key != VoiceBook.enabledExtraKey {
+            now[key] = (d.string(forKey: key)).map(Value.string) ?? Value.none
+        }
         return now
     }
 
@@ -847,11 +858,24 @@ final class SettingsLog {
         // back here, and would record this again, without end, if the snapshot were still old.
         let before = snapshot
         snapshot = now
-        for (key, w) in Self.watched {
-            guard let new = now[key], let old = before[key], new != old else { continue }
+        let allKeys = Set(Self.watched.keys).union(now.keys).union(before.keys)
+        for key in allKeys {
+            let w: Watched
+            let place: (SettingsPage, Look?)?
+            if let fixed = Self.watched[key] {
+                w = fixed
+                place = Self.places[key]
+            } else if key.hasPrefix("player.voice.") && key != VoiceBook.enabledExtraKey {
+                w = Self.voiceWatched(for: key)
+                place = (.listening, .voice)
+            } else {
+                continue
+            }
+            let new = now[key] ?? .none
+            let old = before[key] ?? .none
+            guard new != old else { continue }
             // Written but no different, as when a key is first stored with its default.
             guard w.text(new) != w.text(old) else { continue }
-            let place = Self.places[key]
             record(title: w.title, to: w.text(new), from: w.text(old), undo: .defaults(key: key, old: old),
                    page: place?.0, look: place?.1, fromRaw: Self.raw(old, w), toRaw: Self.raw(new, w))
         }

@@ -641,7 +641,28 @@ public sealed partial class SettingsView
                 {
                     subtitle += L10n.Tr($" · 最近在读《{bookTitle}》", $" · Last read “{bookTitle}”");
                 }
-                PageBodyStack.Children.Add(new FluentSettingsCard(dev.Name, subtitle, icon, dark: dark));
+                string syncStamp;
+                if (dev.ThisDevice)
+                {
+                    syncStamp = _library.Sync.LastSynced is { } ls
+                        ? L10n.T(SyncService.FormatRelativeSyncTime(ls))
+                        : L10n.T("已连接");
+                }
+                else
+                {
+                    long? remoteAt = dev.SyncedAt ?? dev.LastAt;
+                    syncStamp = remoteAt is long ms && ms > 0
+                        ? L10n.T(SyncService.FormatRelativeSyncTime(ms))
+                        : L10n.T("尚未同步");
+                }
+                var syncStampTb = L10n.Skip(new TextBlock
+                {
+                    Text = syncStamp,
+                    FontSize = 11.5,
+                    Foreground = ThemeHelper.Brush(ThemeHelper.Palette(dark).T3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                PageBodyStack.Children.Add(new FluentSettingsCard(dev.Name, subtitle, icon, syncStampTb, dark: dark));
             }
         }
     }

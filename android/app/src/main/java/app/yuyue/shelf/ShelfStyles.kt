@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.yuyue.design.Icons
+import app.yuyue.library.effectiveProgress
 import app.yuyue.design.YY
 import app.yuyue.design.pressScale
 import app.yuyue.design.LocalEInkOn
@@ -232,7 +233,7 @@ internal fun SpineShelfRow(
                                 onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
                             ),
                     ) {
-                        val note = if (showProgress && book.progress > 0.0) book.percent else null
+                        val note = if (showProgress && book.effectiveProgress > 0.0) book.percent else null
                         CoverStrip(book, note, m.width, m.height, Modifier.fillMaxSize())
                         // Subtle cylindrical book-spine shading (left highlight + right groove).
                         if (!eink) {

@@ -379,7 +379,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
     }
 
     object Engine {
-        internal const val CACHE_VERSION = "kokoro-v1_1-v3"
+        internal const val CACHE_VERSION = "kokoro-v1_1-v4"
         private const val SAMPLE_RATE = 24_000
         private const val STYLE_DIM = 256
         private const val STYLE_MAX_LEN = 510
@@ -416,13 +416,13 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             synchronized(memCache) { memCache.clear() }
         }
 
-        fun prewarm(core: YuyueCore, dataDir: File) {
+        fun prewarm(core: YuyueCore, dataDir: File, cacheRoot: File) {
             val dir = KokoroModel.folder(dataDir)
             if (loaded?.dirPath == dir.path) return
             if (!KokoroModel.canRun(dataDir)) return
             cacheScope.launch(dispatcher) {
                 lock.withLock {
-                    openIfNeeded(core, dataDir)
+                    openIfNeeded(core, dataDir, cacheRoot)
                 }
             }
         }
@@ -435,7 +435,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
         }
 
         @Synchronized
-        private fun openIfNeeded(core: YuyueCore, dataDir: File): Loaded? {
+        private fun openIfNeeded(core: YuyueCore, dataDir: File, cacheRoot: File): Loaded? {
             val dir = KokoroModel.folder(dataDir)
             loaded?.let { if (it.dirPath == dir.path) return it }
             if (!KokoroModel.canRun(dataDir)) return null
@@ -452,9 +452,12 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                 val stride = STYLE_MAX_LEN * STYLE_DIM
                 val count = floats.capacity() / stride
                 if (count <= 0) return null
-                val session = OfflineVoiceInference.openSession(
-                    OrtEnvironment.getEnvironment(), File(dir, "model.int8.onnx"), accelerate = true,
-                )
+                val original = File(dir, "model.int8.onnx")
+                val patched = core.kokoroAcceleratedModel(original.path, cacheRoot.path)
+                val env = OrtEnvironment.getEnvironment()
+                val session = patched?.let {
+                    runCatching { OfflineVoiceInference.openSession(env, File(it), accelerate = true) }.getOrNull()
+                } ?: OfflineVoiceInference.openSession(env, original, accelerate = true)
                 Loaded(dir.path, session, floats, count)
             }.getOrNull()?.also { loaded = it }
         }
@@ -469,7 +472,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             language: String,
         ): Speech? = lock.withLock {
             readMemCache(cacheKey)?.let { return@withLock it }
-            val h = openIfNeeded(core, dataDir) ?: return@withLock null
+            val h = openIfNeeded(core, dataDir, cacheRoot) ?: return@withLock null
             val sid = speaker.sid.toInt()
             if (sid !in 0 until h.voiceCount) return@withLock null
             val clauses = runCatching { core.kokoroClauses(text, language) }.getOrDefault(emptyList())
@@ -487,7 +490,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
                     ?: run {
                         coroutineContext.ensureActive()
                         // Retry once with slight alignment/speed perturbation to recover from ARM INT8 STFT 0/0 or rail-pinning.
-                        val nudged = if (inner.size < STYLE_MAX_LEN - 1) inner + listOf(inner.last()) else inner
+                        val nudged = if (inner.size < STYLE_MAX_LEN) inner + listOf(inner.last()) else inner
                         runClauseClean(env, h, nudged, sid, 1.015f)
                     }
                 if (clean != null && clean.isNotEmpty()) {
@@ -528,7 +531,7 @@ class KokoroVoice(val speaker: KokoroSpeaker) : BookVoice {
             val padded = LongArray(capped.size + 2)
             for (i in capped.indices) padded[i + 1] = capped[i]
 
-            val lenIdx = minOf(capped.size, STYLE_MAX_LEN - 1)
+            val lenIdx = capped.size - 1
             val styleOffset = (sid * STYLE_MAX_LEN + lenIdx) * STYLE_DIM
             val styleVec = FloatArray(STYLE_DIM)
             val dup = h.voicesBuf.duplicate()

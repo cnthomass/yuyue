@@ -1,11 +1,11 @@
 # 反馈与崩溃上报
 
-语阅在 Apple（iOS / iPadOS / macOS）、Android 和 Windows 端统一采用 **AirFeedback** 单通道直连方案：用户在应用内填写反馈正文、可选附带截图与基础设备信息，客户端直接向 AirFeedback 接入点发起 HTTPS POST，内容**仅发给开发者、不会公开**，且表单内不收集邮箱或任何联系方式（需要回复的用户可通过表单内置的 `mailto:yuyue.app@icloud.com` 入口用本机邮件客户端直接发信）。
+语阅在 Apple（iOS / iPadOS / macOS）、Android 和 Windows 端统一采用 **AirFeedback** 单通道直连方案：用户在应用内填写反馈正文、可选附带截图与基础设备信息，客户端直接向 AirFeedback 接入点发起 HTTPS POST。表单内不收集邮箱或任何联系方式（需要回复的用户可通过表单内置的 `mailto:yuyue.app@icloud.com` 入口用本机邮件客户端直接发信），**反馈正文与截图会公开到 GitHub**。
 
 ```
 Apple (iOS / iPadOS / macOS) ──┐
 Android                      ──┼──▶ POST https://apps.air.build/v1/ingest/feedback (Bearer App Key)
-Windows                      ──┘      └─ 仅开发者后台可见，不公开为 Issue
+Windows                      ──┘      └─ 开发者接收后，问题与截图会公开到 GitHub
 
 Apple (MetricKit, iOS / macOS) ──▶ AirFeedback 崩溃上报（MetricKit 自动采集 + dSYM 符号化 + App Attest）
 ```
@@ -58,7 +58,7 @@ Apple (MetricKit, iOS / macOS) ──▶ AirFeedback 崩溃上报（MetricKit �
 
 ## 隐私与交互约定
 
-- **单通道非公开**：表单底部以绿色锁标明示「仅发给开发者，不会公开 · 匿名提交不提供回复」，隐私说明同步更新为「只有在你主动提交反馈时才会联网，正文和截图仅发给开发者，不会公开，也不收集邮箱。」
+- **公开说明**：表单底部以中性信息图标明示「反馈和截图会公开到 GitHub · 匿名提交不提供回复」，提交成功页提示「这条反馈和截图会公开到 GitHub。」，四端与官网隐私说明同步更新为正文和截图会公开到 GitHub，不收集邮箱。
 - **零邮箱采集 · 前置说明（路线 A）**：
   - 表单不设邮箱输入框；在**正文编辑器上方**（不被手机键盘遮挡）清晰放置一张中性卡片，直接说明「应用内提交不收集邮箱，无法直接回复」，明文展示 `yuyue.app@icloud.com`，并提供一键「复制邮箱」与「发邮件 ↗ / 带内容发邮件 ↗」（自动将当前已填正文与可选设备摘要带入 `mailto:`，找不到本机邮件客户端时自动复制到剪贴板）。
   - 提交成功后的感谢页在内存中保留刚提交的正文，提供「如果希望收到回复」卡片，支持一键「带刚才内容发邮件 ↗」、「复制邮箱」与「复制邮箱和正文」。

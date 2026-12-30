@@ -975,7 +975,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private async void TtsVoice_Click(object sender, RoutedEventArgs e)
     {
-        string langTag = (_detail?.Summary.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
+        string langTag = DevicePrefs.VoiceLanguage(_detail?.Summary.Language);
         string curVoice = _library.Prefs.GetVoiceForLanguage(_detail?.Summary.Language);
         bool wasPlayingBeforeDialog = _audio.IsPlaying;
         bool barWasVisible = _ttsSessionActive;
@@ -1055,6 +1055,20 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         ("Hope is the thing with feathers that perches in the soul.", "Emily Dickinson"),
     ];
 
+    internal static string PickDailyAuditionQuote(string language, int offset = 0) => DevicePrefs.VoiceLanguage(language) switch
+    {
+        "ja" => offset % 2 == 0 ? "朝の光が窓から差し込みます。" : "静かな図書館で本を読みます。",
+        "fr" => offset % 2 == 0 ? "La lumière du matin entre par la fenêtre." : "Je lis un livre au calme dans la bibliothèque.",
+        "ko" => offset % 2 == 0 ? "아침 햇살이 창문으로 스며듭니다." : "조용한 도서관에서 책을 읽습니다.",
+        "de" => offset % 2 == 0 ? "Das Morgenlicht fällt durch das Fenster." : "Ich lese in Ruhe ein Buch in der Bibliothek.",
+        "es" => offset % 2 == 0 ? "La luz de la mañana entra por la ventana." : "Leo un libro con calma en la biblioteca.",
+        "it" => offset % 2 == 0 ? "La luce del mattino entra dalla finestra." : "Leggo un libro in silenzio in biblioteca.",
+        "pt" => offset % 2 == 0 ? "A luz da manhã entra pela janela." : "Leio um livro em silêncio na biblioteca.",
+        "ru" => offset % 2 == 0 ? "Утренний свет проникает через окно." : "Я спокойно читаю книгу в библиотеке.",
+        "en" => PickDailyAuditionQuote(english: true, offset),
+        _ => PickDailyAuditionQuote(english: false, offset),
+    };
+
     internal static string PickDailyAuditionQuote(bool english, int offset = 0)
     {
         var pool = english ? AuditionQuotesEn : AuditionQuotesZh;
@@ -1065,6 +1079,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private static string ResolveVoiceSourceFilterKey(SpeechVoiceOption v)
     {
+        if (v.Kind == SpeechVoiceKind.Pokka) return "pokka";
         if (v.Kind == SpeechVoiceKind.NeuTts) return "neutts";
         if (v.Kind is SpeechVoiceKind.Kokoro or SpeechVoiceKind.BuiltinCard or SpeechVoiceKind.BookCard) return "kokoro";
         if (v.Kind == SpeechVoiceKind.ClonedCard) return "cloned";
@@ -1084,14 +1099,14 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private static bool MatchesLanguageTag(SpeechVoiceOption v, string langFilter)
     {
         if (string.IsNullOrEmpty(langFilter) || langFilter == "all") return true;
-        if (string.IsNullOrWhiteSpace(v.Language)) return true; // multilingual cloud voices speak both zh & en
+        if (string.IsNullOrWhiteSpace(v.Language)) return true; // multilingual cloud voices speak any language
         string[] subtags = v.Language.ToLowerInvariant().Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
         if (subtags.Length == 0) return true;
-        if (langFilter == "zh")
+        string want = DevicePrefs.VoiceLanguage(langFilter);
+        if (want == "zh")
             return subtags[0] is "zh" or "cmn" or "yue"
                 || subtags.Skip(1).Any(t => t is "cn" or "tw" or "hk");
-        if (langFilter == "en") return subtags[0] == "en";
-        return true;
+        return subtags[0] == want;
     }
 
     public static async Task ShowVoicePickerDialogAsync(
@@ -1115,7 +1130,9 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         var allVoices = new List<SpeechVoiceOption>(AudioPlayer.GetAllVoiceOptions(library, bookId));
         string normCurrent = CastScriptWorker.NormalizeVoiceId(currentVoiceId) ?? (currentVoiceId ?? "");
 
-        string activeLang = languageFilter is "zh" or "en" ? languageFilter : "all";
+        string activeLang = string.IsNullOrWhiteSpace(languageFilter) || string.Equals(languageFilter, "all", StringComparison.OrdinalIgnoreCase)
+            ? "all"
+            : DevicePrefs.VoiceLanguage(languageFilter);
         string activeSource = string.IsNullOrWhiteSpace(initialSourceFilter) ? "all" : initialSourceFilter;
         int quoteOffset = 0;
         bool userEditedSample = false;
@@ -1184,7 +1201,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         // Calm warm-stationery audition quote strip (distinct from search TextBox below)
         var sampleBox = new TextBox
         {
-            Text = PickDailyAuditionQuote(activeLang == "en", quoteOffset),
+            Text = PickDailyAuditionQuote(activeLang, quoteOffset),
             PlaceholderText = L10n.T("输入任意一句话，点下方音色即可试听对比…"),
             FontFamily = new FontFamily(YYFontFamily.Serif.WindowsFamily()),
             FontSize = 12.5,
@@ -1204,8 +1221,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             string typed = (sampleBox.Text ?? "").Trim();
             if (!string.IsNullOrEmpty(typed)) return typed;
-            bool isEn = (v.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) || activeLang == "en";
-            return PickDailyAuditionQuote(isEn, quoteOffset);
+            return PickDailyAuditionQuote(activeLang == "all" ? DevicePrefs.VoiceLanguage(v.Language) : activeLang, quoteOffset);
         }
 
         Action? rebuildListRef = null;
@@ -1214,6 +1230,8 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             sourceTabs.Clear();
             sourceTabs.Add(("all", L10n.T("全部"), null));
+            if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "pokka"))
+                sourceTabs.Add(("pokka", L10n.T("Pokka 离线"), null));
             if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "neutts"))
                 sourceTabs.Add(("neutts", L10n.T("NeuTTS 离线"), null));
             if (allVoices.Any(v => ResolveVoiceSourceFilterKey(v) == "kokoro"))
@@ -1737,6 +1755,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 });
             }
 
+            AddSection(L10n.T("本机离线 · Pokka 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Pokka).ToList());
             AddSection(L10n.T("本机离线 · NeuTTS 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.NeuTts).ToList());
             AddSection(L10n.T("本机离线 · Kokoro 离线语音"), filtered.Where(v => v.Kind == SpeechVoiceKind.Kokoro).ToList());
             AddSection(L10n.T("我的 · 克隆声音"), filtered.Where(v => v.Kind == SpeechVoiceKind.ClonedCard).ToList());
@@ -1837,21 +1856,43 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         Grid.SetColumn(searchBox, 0);
         searchLangGrid.Children.Add(searchBox);
 
-        var langSeg = YYChrome.MakeSegmentedBar(
-            [("zh", "中文"), ("en", "英文"), ("all", "全部")],
-            activeLang,
-            val =>
-            {
-                activeLang = val;
-                if (!userEditedSample)
-                    sampleBox.Text = PickDailyAuditionQuote(activeLang == "en", quoteOffset);
-                RebuildList();
-            },
-            dark,
-            fontSize: 11.5,
-            height: 32);
-        Grid.SetColumn(langSeg, 1);
-        searchLangGrid.Children.Add(langSeg);
+        var langChoices = new List<(string Code, string Label)>
+        {
+            ("all", L10n.T("全部语言")),
+            ("zh", L10n.T("中文")),
+            ("en", L10n.T("英文")),
+            ("ja", "日本語 (ja)"),
+            ("fr", "Français (fr)"),
+            ("ko", "한국어 (ko)"),
+            ("de", "Deutsch (de)"),
+            ("es", "Español (es)"),
+            ("it", "Italiano (it)"),
+            ("pt", "Português (pt)"),
+            ("ru", "Русский (ru)"),
+        };
+        if (activeLang != "all" && !langChoices.Any(x => string.Equals(x.Code, activeLang, StringComparison.OrdinalIgnoreCase)))
+            langChoices.Add((activeLang, activeLang.ToUpperInvariant()));
+
+        var langCombo = new ComboBox
+        {
+            MinWidth = 128,
+            Height = 32,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        foreach (var (_, lbl) in langChoices) langCombo.Items.Add(lbl);
+        langCombo.SelectedIndex = Math.Max(0, langChoices.FindIndex(x => string.Equals(x.Code, activeLang, StringComparison.OrdinalIgnoreCase)));
+        langCombo.SelectionChanged += (_, _) =>
+        {
+            int idx = langCombo.SelectedIndex;
+            if (idx < 0 || idx >= langChoices.Count) return;
+            activeLang = langChoices[idx].Code;
+            if (!userEditedSample)
+                sampleBox.Text = PickDailyAuditionQuote(activeLang, quoteOffset);
+            RebuildList();
+        };
+        Grid.SetColumn(langCombo, 1);
+        searchLangGrid.Children.Add(langCombo);
 
         // Calm warm-stationery audition quote strip: label + borderless serif line + subtle actions
         var auditionRow = new Grid { ColumnSpacing = 4 };
@@ -1889,7 +1930,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             quoteOffset++;
             userEditedSample = false;
-            sampleBox.Text = PickDailyAuditionQuote(activeLang == "en", quoteOffset);
+            sampleBox.Text = PickDailyAuditionQuote(activeLang, quoteOffset);
         };
         Grid.SetColumn(cycleQuoteBtn, 2);
         auditionRow.Children.Add(cycleQuoteBtn);
@@ -1915,7 +1956,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             };
             scenesMenu.Items.Add(mi);
         }
-        AddScene("每日一言", () => { userEditedSample = false; return PickDailyAuditionQuote(activeLang == "en", ++quoteOffset); });
+        AddScene("每日一言", () => { userEditedSample = false; return PickDailyAuditionQuote(activeLang, ++quoteOffset); });
         AddScene("人物对话", () => activeLang == "en"
             ? "\"Is it you?\" she asked softly. \"Of course it is,\" he replied."
             : "“这是谁？”我轻声问。“是我呀，你忘了么？”");

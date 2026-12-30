@@ -375,10 +375,15 @@ import YuyueCore
             }
         }
 
-        // 2. Offline NeuTTS Mini 1 built-in voices (9 languages, structured gender from Core catalog).
+        // 2. Offline NeuTTS Mini 1 & Pokka 1.1 built-in voices (structured gender from Core catalog).
         if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(language) {
             for nv in NeuTtsModel.builtinVoices(for: language) {
                 appendUnique(CastVoiceSlot(id: nv.id, gender: nv.spec.gender, age: .young))
+            }
+        }
+        if let activeTier = PokkaModel.activeTier, PokkaModel.supportsLanguage(language, tier: activeTier) {
+            for pv in PokkaModel.builtinVoices(for: language, tier: activeTier) {
+                appendUnique(CastVoiceSlot(id: pv.id, gender: pv.spec.gender, age: .young))
             }
         }
 

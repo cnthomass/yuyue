@@ -61,7 +61,7 @@ final class DailyQuote {
 
     init() {
         let today = Self.todayKey()
-        for lang in ["zh", "en"] {
+        for lang in VoiceBook.allCases.map(\.rawValue) {
             if let saved = Self.savedEntry(lang: lang, today: today) {
                 entries[lang] = saved
                 entryDates[lang] = today
@@ -70,11 +70,18 @@ final class DailyQuote {
     }
 
     private static func norm(_ tag: String) -> String {
-        tag.lowercased().hasPrefix("en") ? "en" : "zh"
+        let base = Player.canonicalLanguage(tag)
+        return VoiceBook(rawValue: base)?.rawValue ?? "zh"
     }
 
     private static func pool(_ lang: String) -> [Entry] {
-        lang == "en" ? builtinEn : builtinZh
+        switch lang {
+        case "zh": builtinZh
+        case "en": builtinEn
+        case "ja": [Entry(text: "朝の光が窓から差し込みます。", source: ""), Entry(text: "静かな図書館で本を読みます。", source: "")]
+        case "fr": [Entry(text: "La lumière du matin entre par la fenêtre.", source: ""), Entry(text: "Je lis un livre au calme dans la bibliothèque.", source: "")]
+        default: [Entry(text: Voices.sampleText(lang), source: "")]
+        }
     }
 
     private static func todayKey() -> String {
@@ -289,6 +296,18 @@ final class ListeningFocus {
     func line(_ book: VoiceBook) -> String { lines[book] ?? book.line }
 
     func listen(_ voice: any Voice, text: String) {
+        if let pv = voice as? PokkaVoice,
+           let ctx = LiveVoiceModel.context,
+           !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
+            Voices.stopPreview()
+            page = nil
+            macPanel = false
+            macPanelSource = nil
+            listening = voice.id
+            PokkaDownload.shared.queueSelection(voice.id, for: book.key, tier: PokkaModel.requiredTier(for: pv.spec))
+            tick &+= 1
+            return
+        }
         if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
             Voices.stopPreview()
             page = nil
@@ -334,6 +353,17 @@ final class ListeningFocus {
     }
 
     func pick(_ voice: any Voice, book: VoiceBook) {
+        if let pv = voice as? PokkaVoice,
+           let ctx = LiveVoiceModel.context,
+           !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
+            Voices.stopPreview()
+            PokkaDownload.shared.queueSelection(voice.id, for: book.key, tier: PokkaModel.requiredTier(for: pv.spec))
+            withAnimation(YYMotion.layout) {
+                listening = voice.id
+                tick &+= 1
+            }
+            return
+        }
         if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
             Voices.stopPreview()
             NeuTtsDownload.shared.queueSelection(voice.id, for: book.key)
@@ -401,7 +431,7 @@ final class ListeningFocus {
         switch target {
         case .cloud(let p):
             return !macPanel && page == p
-        case .neutts, .kokoro, .mac:
+        case .pokka, .neutts, .kokoro, .mac:
             return macPanel && (macPanelSource ?? source ?? .neutts) == target
         }
     }
@@ -418,7 +448,7 @@ final class ListeningFocus {
             macPanel = false
             macPanelSource = nil
             page = p
-        case .neutts, .kokoro, .mac:
+        case .pokka, .neutts, .kokoro, .mac:
             page = nil
             macPanelSource = target
             macPanel = true
@@ -461,7 +491,10 @@ extension CloudVoice.Provider {
     var voiceCount: Int { CloudVoice.all().filter { $0.provider == self }.count }
 
     var inUse: Bool {
-        ["zh", "en"].contains { UserDefaults.standard.string(forKey: "player.voice.\($0)")?.hasPrefix("cloud.\(rawValue).") == true }
+        let d = UserDefaults.standard
+        return d.dictionaryRepresentation().keys.contains { key in
+            key.hasPrefix("player.voice.") && d.string(forKey: key)?.hasPrefix("cloud.\(rawValue).") == true
+        }
     }
 
     var maskedKey: String { Self.mask(key ?? "") }
@@ -651,6 +684,12 @@ extension CloudVoice.Provider {
         d.removeObject(forKey: availableModelsName)
         d.removeObject(forKey: urlName)
         d.removeObject(forKey: modelName)
+        d.removeObject(forKey: responseFormatName)
+        d.removeObject(forKey: languageModeName)
+        d.removeObject(forKey: customLanguageName)
+        d.removeObject(forKey: defaultInstructionsName)
+        d.removeObject(forKey: extraBodyName)
+        d.removeObject(forKey: customHeadersName)
         d.set(false, forKey: enabledName)
         if isFreeOnline {
             d.set(true, forKey: dismissedName)
@@ -662,9 +701,11 @@ extension CloudVoice.Provider {
         if self == .local { d.removeObject(forKey: "tts.local.title") }
         if self == .azure { d.removeObject(forKey: Self.regionName) }
         if self == .volcengine { d.removeObject(forKey: Self.volcAppIDName) }
-        for tag in ["zh", "zh-Hans", "zh-Hant", "zh-CN", "zh-TW", "zh-SG", "cmn", "en", "en-US", "en-GB", "en-AU", "en-CA"]
-        where d.string(forKey: "player.voice.\(tag)")?.hasPrefix("cloud.\(rawValue).") == true {
-            Player.saveVoicePreference(nil, for: tag)
+        for key in d.dictionaryRepresentation().keys where key.hasPrefix("player.voice.") {
+            if d.string(forKey: key)?.hasPrefix("cloud.\(rawValue).") == true {
+                let tag = String(key.dropFirst("player.voice.".count))
+                Player.saveVoicePreference(nil, for: tag)
+            }
         }
     }
 
@@ -1102,6 +1143,200 @@ struct FishCustomVoicesSection: View {
     }
 }
 
+/// Shared custom voice management section for custom / local OpenAI-compatible TTS endpoints.
+struct LocalCustomVoicesSection: View {
+    let provider: CloudVoice.Provider
+    let onChanged: () -> Void
+    @State private var voiceID = ""
+    @State private var displayName = ""
+    @State private var langTag = ""
+
+    var body: some View {
+        let saved = CloudVoice.customVoices(for: provider)
+        let canAdd = !voiceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        PanelLabel(String(localized: "自定义音色"))
+        PanelCard {
+            PanelField(
+                label: String(localized: "音色 ID"),
+                text: $voiceID,
+                prompt: String(localized: "音色 ID"),
+                mono: true,
+                submit: addVoice
+            )
+            PanelField(
+                label: String(localized: "名称"),
+                text: $displayName,
+                prompt: String(localized: "显示名称（可选）"),
+                mono: false,
+                submit: addVoice
+            )
+            PanelField(
+                label: String(localized: "语种"),
+                text: $langTag,
+                prompt: String(localized: "语种（留空表示多语言，如 ja / fr）"),
+                mono: true,
+                submit: addVoice
+            )
+            PanelButton(systemImage: "plus.circle", tint: YYColor.ok) {
+                Text("添加音色").foregroundStyle(YYColor.ok)
+                Spacer(minLength: 8)
+            } action: { addVoice() }
+            .opacity(canAdd ? 1 : 0.6)
+
+            ForEach(saved) { v in
+                PanelRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(v.name)
+                                .font(.yy(size: PanelScale.k * 12))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+                            if !v.lang.isEmpty {
+                                SettingsPill(v.lang, tone: .quiet)
+                            }
+                        }
+                        Text(v.id)
+                            .font(.yy(size: PanelScale.k * 10, design: .monospaced))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } trailing: {
+                    Button {
+                        CloudVoice.removeCustomVoice(for: provider, id: v.id)
+                        onChanged()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.yy(size: PanelScale.k * 13))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("移除"))
+                    .accessibilityLabel(Text("移除"))
+                }
+            }
+        }
+    }
+
+    private func addVoice() {
+        let id = voiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return }
+        CloudVoice.saveCustomVoice(for: provider, id: id, name: displayName, lang: langTag)
+        voiceID = ""
+        displayName = ""
+        langTag = ""
+        onChanged()
+    }
+}
+
+/// Shared advanced request parameters disclosure for custom / local OpenAI-compatible TTS endpoints.
+struct LocalAdvancedParamsSection: View {
+    let provider: CloudVoice.Provider
+    let onChanged: () -> Void
+    @State private var expanded = false
+    @State private var params = CloudVoice.LocalAdvancedParams()
+    @State private var extraBodyError = false
+    @State private var headersError = false
+
+    var body: some View {
+        PanelCard {
+            PanelButton(systemImage: expanded ? "chevron.down" : "chevron.right", tint: YYColor.t2) {
+                Text("高级参数")
+                    .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 8)
+                if !params.isDefault {
+                    SettingsPill(String(localized: "自定义"), tone: .ok)
+                }
+            } action: {
+                withAnimation(YYMotion.standard) { expanded.toggle() }
+            }
+
+            if expanded {
+                PanelRow { Text("返回音频格式") } trailing: {
+                    Picker(String(localized: "返回音频格式"), selection: $params.responseFormat) {
+                        ForEach(CloudVoice.LocalAdvancedParams.ResponseFormat.allCases, id: \.self) { f in
+                            Text(f.title).tag(f)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                PanelRow { Text("请求语言参数") } trailing: {
+                    Picker(String(localized: "请求语言参数"), selection: $params.languageMode) {
+                        ForEach(CloudVoice.LocalAdvancedParams.LanguageMode.allCases, id: \.self) { m in
+                            Text(m.title).tag(m)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                if params.languageMode == .custom {
+                    PanelField(
+                        label: String(localized: "自定义"),
+                        text: $params.customLanguage,
+                        prompt: "ja / fr / en-US",
+                        mono: true,
+                        submit: persist
+                    )
+                }
+                PanelField(
+                    label: String(localized: "朗读指令"),
+                    text: $params.defaultInstructions,
+                    prompt: String(localized: "默认朗读指令（可选）"),
+                    mono: false,
+                    submit: persist
+                )
+                PanelField(
+                    label: "JSON",
+                    text: $params.extraBodyJSON,
+                    prompt: String(localized: "附加 JSON 参数（可选）"),
+                    mono: true,
+                    bad: extraBodyError,
+                    submit: persist
+                )
+                PanelField(
+                    label: String(localized: "请求头"),
+                    text: $params.customHeadersJSON,
+                    prompt: String(localized: "自定义请求头（JSON，可选）"),
+                    mono: true,
+                    bad: headersError,
+                    submit: persist
+                )
+            }
+        }
+        if expanded && (extraBodyError || headersError) {
+            Text("附加 JSON 参数格式有误，需为 JSON 对象")
+                .font(.yy(size: PanelScale.k * 11))
+                .foregroundStyle(YYColor.danger)
+                .padding(.horizontal, 4)
+        }
+        Color.clear.frame(height: 0)
+            .onAppear {
+                params = provider.localAdvancedParams
+                validate()
+            }
+            .onChange(of: params) {
+                validate()
+                if !extraBodyError && !headersError {
+                    persist()
+                }
+            }
+    }
+
+    private func validate() {
+        extraBodyError = CloudVoice.parseJSONObject(params.extraBodyJSON) == nil
+        headersError = CloudVoice.parseJSONObject(params.customHeadersJSON) == nil
+    }
+
+    private func persist() {
+        validate()
+        guard !extraBodyError && !headersError else { return }
+        provider.saveLocalAdvancedParams(params)
+        onChanged()
+    }
+}
+
 #if os(macOS)
 // MARK: - The right column (macOS)
 
@@ -1137,9 +1372,89 @@ struct MacVoicePanel: View {
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
+        let pokkaDl = PokkaDownload.shared
         let neuDl = NeuTtsDownload.shared
         VStack(alignment: .leading, spacing: 10) {
             switch source {
+            case .pokka:
+                PanelHeader(title: source.title, detail: String(localized: "多语种本机离线朗读与本地克隆")) {
+                    ServiceTile(mark: source.mark, size: 34)
+                }
+                PanelCard {
+                    PanelRow { Text("Pokka Mini（精简版）") } trailing: {
+                        if PokkaModel.isInstalled(.mini) {
+                            HStack(spacing: 6) {
+                                if PokkaModel.activeTier == .mini {
+                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                } else {
+                                    Button("切换使用") { pokkaDl.selectTier(.mini) }.controlSize(.small)
+                                }
+                                Button("删除") { pokkaDl.remove(tier: .mini) }.controlSize(.small)
+                            }
+                        } else {
+                            switch pokkaDl.miniPhase {
+                            case .downloading(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                    Button("暂停") { pokkaDl.pause(tier: .mini) }.controlSize(.small)
+                                }
+                            case .paused(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                                    Button("继续") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                                }
+                            default:
+                                Button("下载（约 \(PokkaModel.miniMegabytes) MB）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                            }
+                        }
+                    }
+                    PanelRow { Text("Pokka 标准版（含粤语）") } trailing: {
+                        if PokkaModel.isInstalled(.standard) {
+                            HStack(spacing: 6) {
+                                if PokkaModel.activeTier == .standard {
+                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
+                                } else {
+                                    Button("切换使用") { pokkaDl.selectTier(.standard) }.controlSize(.small)
+                                }
+                                Button("删除") { pokkaDl.remove(tier: .standard) }.controlSize(.small)
+                            }
+                        } else {
+                            switch pokkaDl.standardPhase {
+                            case .downloading(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                    Button("暂停") { pokkaDl.pause(tier: .standard) }.controlSize(.small)
+                                }
+                            case .paused(let frac):
+                                HStack(spacing: 6) {
+                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                                    Button("继续") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                                }
+                            default:
+                                Button("下载（约 \(PokkaModel.standardMegabytes) MB）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                            }
+                        }
+                    }
+                    PanelRow { Text("费用") } trailing: {
+                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    }
+                }
+                PanelCard {
+                    PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("克隆一个声音")
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text("无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 0)
+                    } action: {
+                        ListeningFocus.shared.showingCloneSheet = true
+                    }
+                }
+                PanelHint(String(localized: "精简版支持 15 语 30 音色（约 162 MB），标准版支持 25 语 40 音色含粤语（约 497 MB），均内置本地离线克隆能力。"))
             case .neutts:
                 PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线朗读与本地克隆")) {
                     ServiceTile(mark: source.mark, size: 34)
@@ -1583,6 +1898,7 @@ struct CloudVoicePanel: View {
     @State private var appID = UserDefaults.standard.string(forKey: CloudVoice.Provider.volcAppIDName) ?? ""
     @State private var url = ""
     @State private var model = ""
+    @State private var customName = ""
     @State private var region = CloudVoice.Provider.region
     @State private var connect = AutoConnect()
     @State private var check = AutoConnect()
@@ -1621,8 +1937,12 @@ struct CloudVoicePanel: View {
                     }
                 } else if provider.isLocal {
                     if editing {
+                        if provider == .local {
+                            PanelField(label: String(localized: "名称"), text: $customName, prompt: String(localized: "比如 本机 Kokoro"), mono: false, submit: saveLocal, cancel: stopEditing)
+                        }
                         PanelField(label: String(localized: "地址"), text: $url, prompt: provider.urlHint, autofocus: true, submit: saveLocal, cancel: stopEditing)
                         PanelField(label: String(localized: "模型"), text: $model, prompt: CloudVoice.isFishTtsEndpoint(url) ? CloudVoice.defaultFishModel : provider.defaultModel, submit: saveLocal, cancel: stopEditing)
+                        PanelField(label: String(localized: "密钥"), text: $key, prompt: provider.keyHint, secure: true, submit: saveLocal, cancel: stopEditing)
                         PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
                             Text("保存并重连").foregroundStyle(YYColor.ok)
                             Spacer(minLength: 0)
@@ -1635,8 +1955,10 @@ struct CloudVoicePanel: View {
                                 .font(.yy(size: 11, design: .monospaced)).foregroundStyle(YYColor.t2).lineLimit(1).truncationMode(.middle)
                             Image(systemName: "chevron.right").font(.yy(size: 9.5, weight: .semibold)).foregroundStyle(YYColor.t3)
                         } action: {
+                            customName = UserDefaults.standard.string(forKey: "tts.local.title") ?? ""
                             url = provider.savedURL
                             model = provider.savedModel
+                            key = provider.key ?? ""
                             editing = true
                         }
                         PanelRow { Text("状态").fixedSize() } trailing: {
@@ -1705,6 +2027,9 @@ struct CloudVoicePanel: View {
             }
             if CloudVoice.isFishProvider(provider) {
                 FishCustomVoicesSection(provider: provider) { focus.reload() }
+            } else if provider.isLocal {
+                LocalCustomVoicesSection(provider: provider) { focus.reload() }
+                LocalAdvancedParamsSection(provider: provider) { focus.reload() }
             }
             PanelCard {
                 PanelButton(tint: YYColor.danger, destructive: true) {
@@ -1760,7 +2085,15 @@ struct CloudVoicePanel: View {
     }
 
     private func saveLocal() {
-        let p = provider, u = url, m = model, k = provider.key ?? ""
+        let p = provider, u = url, m = model, k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if p == .local {
+            let cleanName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanName.isEmpty {
+                UserDefaults.standard.removeObject(forKey: "tts.local.title")
+            } else {
+                UserDefaults.standard.set(cleanName, forKey: "tts.local.title")
+            }
+        }
         connect.start(String(localized: "正在重连 \(p.title)…"), delay: .zero) {
             try await p.tryLocal(url: u, model: m, key: k)
         } done: {

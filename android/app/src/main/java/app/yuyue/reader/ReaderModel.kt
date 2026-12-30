@@ -114,6 +114,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var progressJumpEditing by mutableStateOf(false)
     var section by mutableIntStateOf(0)
         private set
+    /** Furthest section ever reached in this book (for monotonic read state in TOC). */
+    var furthestSection by mutableIntStateOf(0)
+        private set
     var page by mutableIntStateOf(0)
         private set
     var pageCount by mutableIntStateOf(1)
@@ -403,12 +406,16 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.chapterTitle = { sec -> detail?.let { chapterTitle(it, sec) } }
         pager.chapterSummaryState = { sec -> chapterSummaries.state(sec) }
         chapterSummaries.load()
-        // Whether the book has dialogue & initial marks/bookmarks: load off Main thread so first paint isn't blocked.
+        // Whether the book has dialogue, furthest section & initial marks/bookmarks: load off Main thread so first paint isn't blocked.
         library.scope.launch {
             val (hasDlg, initialMarks, initialBookmarks) = withContext(Dispatchers.IO) {
                 val dlg = runCatching { core.bookHasDialogue(bookID) }.getOrDefault(false)
                 val m = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
                 val bm = runCatching { core.bookmarks(bookID) }.getOrDefault(emptyList())
+                val furthest = runCatching { core.furthestSection(bookID).toInt() }.getOrDefault(0)
+                withContext(Dispatchers.Main) {
+                    if (furthest > furthestSection) furthestSection = furthest
+                }
                 Triple(dlg, m, bm)
             }
             hasDialogue = hasDlg
@@ -463,6 +470,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                 }
             }
             section = position.section.toInt()
+            if (section > furthestSection) furthestSection = section
             sentence = position.sentence.toInt()
             pager.open(position.section.toInt(), if (position.sentence == 0u) Target.Start else Target.Sentence(position.sentence.toInt()))
             if (intent == null || intent == Library.OpenIntent.Listen) {
@@ -1875,6 +1883,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     private fun save(p: Position) {
         if (closed) return
+        val sec = p.section.toInt()
+        if (sec > furthestSection) furthestSection = sec
         if (p == saved && !dirtyProgress) return
         saved = p
         RestReminderManager.recordActivity()
@@ -2218,6 +2228,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         if (section != cur.section || page != cur.page || pageCount != layout.pageCount) autoPage.reset()
         section = cur.section ?: 0
+        if (section > furthestSection) furthestSection = section
         page = cur.page
         pageCount = layout.pageCount
         val density = context.resources.displayMetrics.density.toDouble().coerceAtLeast(1.0)

@@ -26,8 +26,11 @@ val ReadingStatus.title: String
 
 val BookSummary.author: String? get() = authors.firstOrNull()
 
+/** Monotonic reading progress across devices so revisiting earlier pages never resets shelf progress. */
+val BookSummary.effectiveProgress: Double get() = maxOf(progress, furthestProgress)
+
 /** "42%", just started still reads as started. */
-val BookSummary.percent: String get() = "${maxOf(1, (progress * 100).roundToInt())}%"
+val BookSummary.percent: String get() = "${maxOf(1, (effectiveProgress * 100).roundToInt())}%"
 
 /** The line under a cover: how far, or where it stands. */
 val BookSummary.shelfNote: String
@@ -35,7 +38,7 @@ val BookSummary.shelfNote: String
         if (!available) return t("在别的设备上")
         if (format == uniffi.yuyue_core.BookFormat.AUDIO) return when {
             status == ReadingStatus.FINISHED -> t("有声 · 听完")
-            progress > 0 -> t("有声 · %@", percent)
+            effectiveProgress > 0 -> t("有声 · %@", percent)
             else -> {
                 val mins = listenMinutes.toInt()
                 t("有声 · %@", if (mins >= 60) t("%lld 小时", mins / 60) else t("%lld 分钟", maxOf(1, mins)))
@@ -44,7 +47,7 @@ val BookSummary.shelfNote: String
         return when (status) {
             ReadingStatus.FINISHED -> t("读完")
             ReadingStatus.WANT -> t("想读")
-            ReadingStatus.READING -> if (progress > 0) percent else t("刚开始")
+            ReadingStatus.READING -> if (effectiveProgress > 0) percent else t("刚开始")
             ReadingStatus.PAUSED -> t("搁置")
             ReadingStatus.DROPPED -> t("弃读")
         }
@@ -57,9 +60,9 @@ val BookSummary.remaining: String
         val audio = format == uniffi.yuyue_core.BookFormat.AUDIO
         return when {
             status == ReadingStatus.FINISHED -> if (audio) t("已听完") else t("已读完")
-            status == ReadingStatus.WANT && progress == 0.0 -> if (audio) t("未开始") else t("未开始")
+            status == ReadingStatus.WANT && effectiveProgress == 0.0 -> if (audio) t("未开始") else t("未开始")
             else -> {
-                val minutes = maxOf(1, ((if (audio) listenMinutes else readMinutes).toDouble() * (1 - progress)).roundToInt())
+                val minutes = maxOf(1, ((if (audio) listenMinutes else readMinutes).toDouble() * (1 - effectiveProgress)).roundToInt())
                 val h = minutes / 60
                 val m = minutes % 60
                 when {

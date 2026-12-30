@@ -257,6 +257,12 @@ class CloudVoice(
         val modelName: String get() = "tts.$key.model"
         val enabledName: String get() = "tts.$key.enabled"
         val dismissedName: String get() = "tts.$key.dismissed"
+        val responseFormatName: String get() = "tts.$key.responseFormat"
+        val languageModeName: String get() = "tts.$key.languageMode"
+        val languageCustomName: String get() = "tts.$key.languageCustom"
+        val instructionsName: String get() = "tts.$key.instructions"
+        val extraBodyName: String get() = "tts.$key.extraBody"
+        val customHeadersName: String get() = "tts.$key.customHeaders"
 
         val urlHint: String
             get() = when (this) {
@@ -381,24 +387,24 @@ class CloudVoice(
         parts: List<uniffi.yuyue_core.SpokenPart>? = null,
         acting: Acting? = null,
     ): Speech = withContext(Dispatchers.IO) {
-        readCached(cacheKey)?.let {
+        readCached(cacheKey, language)?.let {
             if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.recordTts(text.length, cached = true)
             return@withContext it
         }
-        val modelTag = activeModelCacheTag()
+        val modelTag = activeModelCacheTag(language)
         val inflightKey = if (modelTag.isEmpty()) "$id\u0001$cacheKey" else "$id\u0001model=$modelTag\u0001$cacheKey"
         inFlightDeduplicator.awaitOrLaunch(inflightKey) {
-            readCached(cacheKey)?.let { return@awaitOrLaunch it }
+            readCached(cacheKey, language)?.let { return@awaitOrLaunch it }
             if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.checkTtsBudget(text.length)
             val (data, ext) = fetch(text, language, parts, acting)
             if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.recordTts(text.length, cached = false)
-            val file = writeCached(data, cacheKey, ext)
+            val file = writeCached(data, cacheKey, ext, language)
             decodeFile(file, ext) ?: throw Failure(t("无法解析音频数据"))
         }
     }
 
     suspend fun prefetch(texts: List<String>, language: String) = coroutineScope {
-        val missing = texts.filter { t -> t.any { it.isLetterOrDigit() } && !hasCached(t) }
+        val missing = texts.filter { t -> t.any { it.isLetterOrDigit() } && !hasCached(t, language) }
         for (pair in missing.chunked(2)) {
             if (!isActive) return@coroutineScope
             val ok = pair.map {
@@ -417,26 +423,27 @@ class CloudVoice(
         }
     }
 
-    private fun activeModelCacheTag(): String = when {
+    private fun activeModelCacheTag(language: String = ""): String = when {
         provider == Provider.Fish -> resolveFishTtsModel(provider)
         provider.isLocal && isFishTtsEndpoint(provider.savedURL) -> resolveFishTtsModel(provider)
+        provider.isLocal -> localCacheTag(provider, language)
         else -> ""
     }
 
-    private fun hashKey(text: String): String {
-        val modelTag = activeModelCacheTag()
+    private fun hashKey(text: String, language: String = ""): String {
+        val modelTag = activeModelCacheTag(language)
         val raw = if (modelTag.isEmpty()) "$id\u0001$text" else "$id\u0001model=$modelTag\u0001$text"
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
     }
 
-    private fun cacheFile(text: String, ext: String = "mp3"): File =
-        File(persistentCacheDir, "${provider.key}/${hashKey(text)}.$ext")
+    private fun cacheFile(text: String, ext: String = "mp3", language: String = ""): File =
+        File(persistentCacheDir, "${provider.key}/${hashKey(text, language)}.$ext")
 
-    private fun hasCached(text: String): Boolean =
-        cacheCandidates(persistentCacheDir, provider.key, hashKey(text)).any { (file, _) -> file.exists() }
+    private fun hasCached(text: String, language: String = ""): Boolean =
+        cacheCandidates(persistentCacheDir, provider.key, hashKey(text, language)).any { (file, _) -> file.exists() }
 
-    private fun readCached(text: String): Speech? {
-        for ((file, ext) in cacheCandidates(persistentCacheDir, provider.key, hashKey(text))) {
+    private fun readCached(text: String, language: String = ""): Speech? {
+        for ((file, ext) in cacheCandidates(persistentCacheDir, provider.key, hashKey(text, language))) {
             if (file.exists()) {
                 val decoded = decodeFile(file, ext)
                 if (decoded != null) {
@@ -448,14 +455,42 @@ class CloudVoice(
         return null
     }
 
-    private fun writeCached(data: ByteArray, key: String, ext: String): File {
-        val file = cacheFile(key, ext)
+    private fun writeCached(data: ByteArray, key: String, ext: String, language: String = ""): File {
+        val file = cacheFile(key, ext, language)
         writeFileAtomically(file, data)
         trimPersistentCacheIfNeeded()
         return file
     }
 
     class Failure(message: String) : Exception(message)
+
+    data class CustomLocalVoice(val id: String, val name: String, val lang: String)
+
+    data class LocalTtsAdvancedParams(
+        val responseFormat: String = "auto",
+        val languageMode: String = "off",
+        val languageCustom: String = "",
+        val instructions: String = "",
+        val extraBody: String = "",
+        val customHeaders: String = "",
+    ) {
+        fun cacheFingerprint(model: String, effectiveLanguage: String): String {
+            val langKey = when (languageMode) {
+                "auto" -> "auto:$effectiveLanguage"
+                "custom" -> "custom:${languageCustom.trim()}"
+                else -> "off"
+            }
+            val raw = listOf(model, responseFormat, langKey, instructions.trim(), extraBody.trim(), customHeaders.trim()).joinToString("\u001F")
+            return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    data class BuiltLocalSpeechRequest(
+        val bodyMap: Map<String, Any?>,
+        val bodyJson: String,
+        val headers: List<Pair<String, String>>,
+        val expectedExt: String,
+    )
 
     private suspend fun fetch(text: String, language: String, parts: List<uniffi.yuyue_core.SpokenPart>? = null, acting: Acting? = null): Pair<ByteArray, String> {
         return when (provider) {
@@ -716,16 +751,18 @@ class CloudVoice(
                         acting = acting,
                     )
                 }
-                val o = JSONObject()
-                    .put("model", provider.savedModel)
-                    .put("voice", voiceID)
-                    .put("input", text)
-                    .put("response_format", "wav")
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { o.put("instructions", it) }
-                val headers = mutableListOf<Pair<String, String>>()
-                provider.apiKey?.let { headers += "Authorization" to "Bearer $it" }
+                val params = localAdvancedParams(provider)
+                val built = buildLocalSpeechRequest(
+                    model = provider.savedModel,
+                    voiceID = voiceID,
+                    text = text,
+                    language = language,
+                    actingInstruction = acting?.instruction,
+                    apiKey = provider.apiKey,
+                    params = params,
+                )
                 val audio = try {
-                    postJSON(provider, endpoint, o.toString().toByteArray(), *headers.toTypedArray(), readTimeoutMs = 90_000)
+                    postJSON(provider, endpoint, built.bodyJson.toByteArray(Charsets.UTF_8), *built.headers.toTypedArray(), readTimeoutMs = 90_000)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Failure) {
@@ -733,7 +770,7 @@ class CloudVoice(
                 } catch (_: Exception) {
                     throw Failure(t("无法连接 %@，请确认服务已启动且位于同一局域网", provider.title))
                 }
-                audio to sniffExt(audio, "wav")
+                audio to sniffExt(audio, built.expectedExt)
             }
         }
     }
@@ -1356,6 +1393,253 @@ class CloudVoice(
             val remaining = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == id }
             if (remaining.isEmpty()) Prefs.set(p.customVoicesName, null)
             else Prefs.set(p.customVoicesName, encodeRows(remaining))
+        }
+
+        fun customLocalVoices(p: Provider): List<CustomLocalVoice> =
+            readStoredRows(p.customVoicesName).mapNotNull { row ->
+                val id = row.getOrNull(0)?.trim().orEmpty()
+                if (id.isEmpty()) null
+                else CustomLocalVoice(
+                    id = id,
+                    name = row.getOrNull(1)?.trim().orEmpty().ifEmpty { id },
+                    lang = row.getOrNull(2)?.trim().orEmpty(),
+                )
+            }
+
+        fun saveCustomLocalVoice(p: Provider, id: String, name: String, lang: String) {
+            val cleanId = id.trim()
+            if (cleanId.isEmpty()) return
+            val displayName = name.trim().ifEmpty { cleanId }
+            val cleanLang = lang.trim()
+            val existing = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == cleanId }
+            val updated = listOf(listOf(cleanId, displayName, cleanLang, "", "")) + existing
+            Prefs.set(p.customVoicesName, encodeRows(updated))
+        }
+
+        fun removeCustomLocalVoice(p: Provider, id: String) {
+            val remaining = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == id }
+            if (remaining.isEmpty()) Prefs.set(p.customVoicesName, null)
+            else Prefs.set(p.customVoicesName, encodeRows(remaining))
+        }
+
+        fun localAdvancedParams(p: Provider): LocalTtsAdvancedParams =
+            if (!Prefs.isReady) LocalTtsAdvancedParams()
+            else LocalTtsAdvancedParams(
+                responseFormat = Prefs.string(p.responseFormatName, "auto").ifBlank { "auto" },
+                languageMode = Prefs.string(p.languageModeName, "off").ifBlank { "off" },
+                languageCustom = Prefs.string(p.languageCustomName, ""),
+                instructions = Prefs.string(p.instructionsName, ""),
+                extraBody = Prefs.string(p.extraBodyName, ""),
+                customHeaders = Prefs.string(p.customHeadersName, ""),
+            )
+
+        fun saveLocalAdvancedParams(p: Provider, params: LocalTtsAdvancedParams) {
+            Prefs.set(p.responseFormatName, params.responseFormat.ifBlank { "auto" })
+            Prefs.set(p.languageModeName, params.languageMode.ifBlank { "off" })
+            Prefs.set(p.languageCustomName, params.languageCustom.trim().ifEmpty { null })
+            Prefs.set(p.instructionsName, params.instructions.trim().ifEmpty { null })
+            Prefs.set(p.extraBodyName, params.extraBody.trim().ifEmpty { null })
+            Prefs.set(p.customHeadersName, params.customHeaders.trim().ifEmpty { null })
+        }
+
+        fun clearLocalAdvancedParams(p: Provider) {
+            Prefs.set(p.responseFormatName, null)
+            Prefs.set(p.languageModeName, null)
+            Prefs.set(p.languageCustomName, null)
+            Prefs.set(p.instructionsName, null)
+            Prefs.set(p.extraBodyName, null)
+            Prefs.set(p.customHeadersName, null)
+        }
+
+        /** Validates an optional JSON object string; returns null when empty, parsed key-value map when valid,
+         *  or failure when malformed / non-object (e.g. array, number, string, trailing junk). Pure Kotlin so JVM tests and Android behave identically. */
+        fun parseOptionalJsonObject(raw: String): Result<Map<String, Any?>?> {
+            val src = raw.trim()
+            if (src.isEmpty()) return Result.success(null)
+            return runCatching {
+                var i = 0
+                fun skipWs() { while (i < src.length && src[i].isWhitespace()) i++ }
+                fun parseStr(): String {
+                    require(i < src.length && src[i] == '"') { "Expected string" }
+                    i++
+                    val sb = StringBuilder()
+                    while (i < src.length) {
+                        val c = src[i++]
+                        if (c == '"') return sb.toString()
+                        if (c == '\\') {
+                            require(i < src.length) { "Unterminated escape" }
+                            when (val e = src[i++]) {
+                                '"', '\\', '/' -> sb.append(e)
+                                'b' -> sb.append('\b')
+                                'f' -> sb.append('\u000C')
+                                'n' -> sb.append('\n')
+                                'r' -> sb.append('\r')
+                                't' -> sb.append('\t')
+                                'u' -> {
+                                    require(i + 4 <= src.length) { "Short unicode escape" }
+                                    sb.append(src.substring(i, i + 4).toInt(16).toChar())
+                                    i += 4
+                                }
+                                else -> throw IllegalArgumentException("Invalid escape \\$e")
+                            }
+                        } else {
+                            require(c.code >= 0x20) { "Unescaped control char" }
+                            sb.append(c)
+                        }
+                    }
+                    throw IllegalArgumentException("Unterminated string")
+                }
+                fun parseVal(): Any? {
+                    skipWs()
+                    require(i < src.length) { "Unexpected EOF" }
+                    return when (src[i]) {
+                        '"' -> parseStr()
+                        '{' -> {
+                            i++
+                            val map = LinkedHashMap<String, Any?>()
+                            skipWs()
+                            if (i < src.length && src[i] == '}') { i++; return map }
+                            while (true) {
+                                skipWs()
+                                val k = parseStr()
+                                skipWs()
+                                require(i < src.length && src[i] == ':') { "Expected ':'" }
+                                i++
+                                map[k] = parseVal()
+                                skipWs()
+                                require(i < src.length) { "Unterminated object" }
+                                when (src[i]) {
+                                    ',' -> i++
+                                    '}' -> { i++; return map }
+                                    else -> throw IllegalArgumentException("Expected ',' or '}'")
+                                }
+                            }
+                        }
+                        '[' -> {
+                            i++
+                            val list = ArrayList<Any?>()
+                            skipWs()
+                            if (i < src.length && src[i] == ']') { i++; return list }
+                            while (true) {
+                                list += parseVal()
+                                skipWs()
+                                require(i < src.length) { "Unterminated array" }
+                                when (src[i]) {
+                                    ',' -> i++
+                                    ']' -> { i++; return list }
+                                    else -> throw IllegalArgumentException("Expected ',' or ']'")
+                                }
+                            }
+                        }
+                        't' -> {
+                            require(src.startsWith("true", i)) { "Invalid token" }
+                            i += 4; true
+                        }
+                        'f' -> {
+                            require(src.startsWith("false", i)) { "Invalid token" }
+                            i += 5; false
+                        }
+                        'n' -> {
+                            require(src.startsWith("null", i)) { "Invalid token" }
+                            i += 4; null
+                        }
+                        else -> {
+                            val start = i
+                            while (i < src.length && src[i] !in ",]} \t\r\n") i++
+                            val tok = src.substring(start, i)
+                            require(tok.matches(Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?"""))) { "Invalid number: $tok" }
+                            if ('.' in tok || 'e' in tok || 'E' in tok) tok.toDouble() else tok.toLong()
+                        }
+                    }
+                }
+                val parsed = parseVal()
+                skipWs()
+                require(i == src.length) { "Trailing tokens" }
+                @Suppress("UNCHECKED_CAST")
+                (parsed as? Map<String, Any?>) ?: throw IllegalArgumentException("Expected JSON object")
+            }
+        }
+
+        private fun encodeJsonValue(v: Any?): String = when (v) {
+            null -> "null"
+            is Boolean -> if (v) "true" else "false"
+            is Number -> v.toString()
+            is String -> buildString(v.length + 2) {
+                append('"')
+                for (c in v) {
+                    when (c) {
+                        '"' -> append("\\\"")
+                        '\\' -> append("\\\\")
+                        '\b' -> append("\\b")
+                        '\u000C' -> append("\\f")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> if (c.code < 0x20) append("\\u%04x".format(c.code)) else append(c)
+                    }
+                }
+                append('"')
+            }
+            is Map<*, *> -> v.entries.joinToString(",", "{", "}") { (k, value) ->
+                "${encodeJsonValue(k.toString())}:${encodeJsonValue(value)}"
+            }
+            is List<*> -> v.joinToString(",", "[", "]") { encodeJsonValue(it) }
+            else -> encodeJsonValue(v.toString())
+        }
+
+        internal fun localCacheTag(p: Provider, language: String): String {
+            val params = localAdvancedParams(p)
+            return "${p.savedModel}|${params.cacheFingerprint(p.savedModel, language)}"
+        }
+
+        internal fun buildLocalSpeechRequest(
+            model: String,
+            voiceID: String,
+            text: String,
+            language: String,
+            actingInstruction: String?,
+            apiKey: String?,
+            params: LocalTtsAdvancedParams,
+        ): BuiltLocalSpeechRequest {
+            val fmt = when (params.responseFormat.lowercase()) {
+                "mp3", "wav", "opus", "aac" -> params.responseFormat.lowercase()
+                else -> "wav"
+            }
+            val body = LinkedHashMap<String, Any?>()
+            body["model"] = model
+            body["voice"] = voiceID
+            body["input"] = text
+            body["response_format"] = fmt
+            val langVal = when (params.languageMode) {
+                "auto" -> language.trim().takeIf { it.isNotEmpty() }
+                "custom" -> params.languageCustom.trim().takeIf { it.isNotEmpty() }
+                else -> null
+            }
+            if (langVal != null) body["language"] = langVal
+            val effectiveInst = actingInstruction?.takeIf { it.isNotEmpty() }
+                ?: params.instructions.trim().takeIf { it.isNotEmpty() }
+            if (effectiveInst != null) body["instructions"] = effectiveInst
+            parseOptionalJsonObject(params.extraBody).getOrNull()?.let { extra ->
+                for ((k, v) in extra) {
+                    if (k != "input") body[k] = v
+                }
+            }
+            val headerMap = LinkedHashMap<String, String>()
+            if (!apiKey.isNullOrEmpty()) headerMap["Authorization"] = "Bearer $apiKey"
+            parseOptionalJsonObject(params.customHeaders).getOrNull()?.let { ch ->
+                for ((rawK, rawV) in ch) {
+                    val k = rawK.trim()
+                    if (k.isEmpty()) continue
+                    val v = rawV?.toString()?.trim().orEmpty()
+                    if (v.isNotEmpty()) headerMap[k] = v
+                }
+            }
+            return BuiltLocalSpeechRequest(
+                bodyMap = body,
+                bodyJson = encodeJsonValue(body),
+                headers = headerMap.entries.map { it.key to it.value },
+                expectedExt = fmt,
+            )
         }
 
         fun fishCatalogMeta(p: Provider): FishCatalogMeta {
@@ -2198,6 +2482,23 @@ class CloudVoice(
                 }
             }
 
+        private fun localVoicesForProvider(p: Provider): List<CloudVoice> {
+            val out = ArrayList<CloudVoice>()
+            val seen = HashSet<String>()
+            for (c in customLocalVoices(p)) {
+                if (seen.add(c.id)) {
+                    out += CloudVoice(p, c.id, c.name, c.lang.ifBlank { null })
+                }
+            }
+            for (v in savedTuples(p)) {
+                if (seen.add(v.voiceID)) out += v
+            }
+            if (out.isEmpty()) {
+                return defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+            }
+            return out
+        }
+
         fun all(): List<CloudVoice> = Provider.entries.filter { it.isSetUp }.flatMap { p ->
             when (p) {
                 Provider.Edge -> edgeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
@@ -2217,8 +2518,7 @@ class CloudVoice(
                     if (isFishProvider(p)) {
                         fishVoicesForProvider(p)
                     } else {
-                        val saved = savedTuples(p)
-                        if (saved.isNotEmpty()) saved else defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                        localVoicesForProvider(p)
                     }
                 }
             }

@@ -18,7 +18,7 @@ Supported `op` values:
 - `assert_books`: `{ device, count?, first_id_ref? }`
 - `assert_sentences`: `{ device, book, section, min_count?, any_contains? }`
 - `save_progress`: `{ device, book, section, sentence }`
-- `assert_progress`: `{ device, book, kind: "own" | "latest", present, section?, sentence?, this_device?, min_fraction? }`
+- `assert_progress`: `{ device, book, kind: "own" | "latest", present, furthest_section?, section?, sentence?, this_device?, min_fraction? }`
 - `set_reader_settings`: `{ device, paper?, mode?, font?, font_size?, compress? }`
 - `assert_reader_settings`: `{ device, paper?, mode?, font?, font_size?, compress? }`
 - `set_book_reader_settings`: `{ device, book, clear?: bool, paper?, font_size? }`
@@ -37,6 +37,7 @@ Supported `op` values:
 - `make_snapshot`: `{ device, snapshot_name, progress, notes, words, settings, files }`
 - `restore_snapshot`: `{ device, snapshot_name, replace }`
 - `assert_snapshot_counts`: `{ device, min_books?, min_notes? }`
+- `assert_kokoro_clauses`: `{ device, text, lang, expected_texts: string[] }`
 - `assert_page_sentences`: `{ text, expected_texts: string[] }`
 - `assert_compare_versions`: `{ cases: [{ a, b, sign: -1 | 0 | 1 }] }`
 - `assert_playback_after_sentence_end`: `{ cases: [{ step_mode, sleep_triggered, loop_enabled, loop_wraps, expected }] }`

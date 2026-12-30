@@ -74,6 +74,10 @@
       "book": "book",
       "section": 4,
       "contains": ["data-yy-paper=\"kami\"", "--yy-fs:20px"]
-    }
+    },
+    { "op": "save_progress", "device": "a", "book": "book", "section": 2, "sentence": 0 },
+    { "op": "close", "device": "a" },
+    { "op": "open", "device": "a", "name": "ReaderDev", "platform": "test" },
+    { "op": "assert_progress", "device": "a", "book": "book", "kind": "own", "present": true, "section": 2, "furthest_section": 4 }
   ]
 }

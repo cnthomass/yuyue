@@ -21,6 +21,7 @@ struct BookRecordPage: View {
     @State private var tab = Tab.contents
     @State private var detail: BookDetail?
     @State private var position: Position?
+    @State private var furthestSection: UInt32 = 0
     @State private var latestProgressAt: Int64?
     @State private var timeSpent: (read: Int, listen: Int) = (0, 0)
     @State private var marks: [Mark] = []
@@ -97,7 +98,7 @@ struct BookRecordPage: View {
                     #endif
                 }
                 .animation(YYMotion.quick, value: statusMenuShown)
-                .task(id: "\(book.id)#\(book.progress)#\(reloadTick)") {
+                .task(id: "\(book.id)#\(book.progress)#\(book.furthestProgress)#\(book.openedAt ?? 0)#\(reloadTick)") {
                     await load(book)
                     #if DEBUG
                     // `-debugStatusMenu 1` opens the status menu; `-debugBookTab log|about|notes` that page.
@@ -147,6 +148,7 @@ struct BookRecordPage: View {
         guard !Task.isCancelled else { return }
         detail = fetched.detail
         position = fetched.position
+        furthestSection = fetched.furthest
         latestProgressAt = fetched.latestProgressAt
         timeSpent = fetched.timeSpent
         marks = fetched.marks
@@ -162,6 +164,7 @@ struct BookRecordPage: View {
     ) async -> (
         detail: BookDetail?,
         position: Position?,
+        furthest: UInt32,
         latestProgressAt: Int64?,
         timeSpent: (read: Int, listen: Int),
         marks: [Mark],
@@ -190,12 +193,13 @@ struct BookRecordPage: View {
         let marks = ((try? core.marks(book: bookID)) ?? []).sorted { $0.at > $1.at }
         let about = isRecord ? nil : ((try? core.bookDescription(book: bookID)) ?? nil)
         let podcastMentions = (try? core.podcastMentionsForBook(bookId: bookID, bookTitle: bookTitle)) ?? []
-        return (detail, position, latestProgressAt, timeSpent, marks, about, podcastMentions)
+        let furthest = (try? core.furthestSection(bookId: bookID)) ?? 0
+        return (detail, position, furthest, latestProgressAt, timeSpent, marks, about, podcastMentions)
     }
 
     @ViewBuilder
     private func podcastPage(_ book: BookSummary) -> some View {
-        let pct = Int((book.progress * 100).rounded())
+        let pct = Int((book.displayedProgress * 100).rounded())
         let metaText: String = {
             if !podcastMentions.isEmpty {
                 return String(localized: "\(podcastMentions.count) 处提及 · 防剧透锁")
@@ -404,7 +408,12 @@ struct BookRecordPage: View {
 
     private var rows: [ChapterRow] {
         guard let detail else { return [] }
-        return Chapters.rows(detail, at: position)
+        return Chapters.rows(
+            detail,
+            at: position,
+            furthestSection: furthestSection,
+            furthestProgress: book?.furthestProgress ?? detail.summary.furthestProgress
+        )
     }
 
     private var current: ChapterRow? {
@@ -469,7 +478,7 @@ struct BookRecordPage: View {
             let spent = timeSpent
             if spent.read > 0 { parts.append(String(localized: "读了 \(Self.duration(spent.read))")) }
             if spent.listen > 0 { parts.append(String(localized: "听了 \(Self.duration(spent.listen))")) }
-            if book.status != .finished, book.progress > 0 { parts.append(book.remaining) }
+            if book.status != .finished, book.displayedProgress > 0 { parts.append(book.remaining) }
         }
         return parts.joined(separator: " · ")
     }
@@ -549,7 +558,7 @@ struct BookRecordPage: View {
         switch book.status {
         case .finished:
             return audio ? String(localized: "重听") : String(localized: "重读")
-        case .want where book.progress == 0:
+        case .want where book.displayedProgress == 0:
             return audio ? String(localized: "开始听") : String(localized: "开始读")
         default:
             if let current {

@@ -439,25 +439,33 @@ features:
           - windows:Yuyue.Tests/WaveDParityTests.cs::WifiTransfer_KeepsCleanFilenameAndValidatesChunkOffsets
 
   - id: reading.progress_persistence
-    title: 进度保存与重开恢复
+    title: 进度保存、重开恢复与回翻时保留已读章节
     owner_layer: core+native
     testing_ref: 一.10
     platforms:
       mac:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::shared conformance scenarios pass through Swift UniFFI bindings
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       ios:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - apple:YuyueSnapshotTests/ConformanceTests.swift::shared conformance scenarios pass through Swift UniFFI bindings
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       android:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::sharedConformanceScenariosPass
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
       windows:
         status: done
         tests:
+          - conformance:02-progress-and-settings
+          - windows:Yuyue.Tests/ConformanceTests.cs::SharedConformanceScenario_Passes
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
 
   - id: reading.book_page_count
@@ -696,13 +704,16 @@ features:
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::RestReminderClock_CountsActiveReadingPausesWhenIdleOrSleepingSnoozesAndResets
 
   - id: listening.local_and_cloud_voices
-    title: 本机离线声音（Kokoro / ZipVoice）与在线/云端声音（百度在线语音 / EdgeTTS / 自定义）
+    title: 本机离线声音（Pokka / NeuTTS / Kokoro）与在线/云端声音（百度在线语音 / EdgeTTS 日法语 / 自定义）
     owner_layer: core+native
     testing_ref: 二.5-8
     platforms:
       mac:
         status: done
         tests:
+          - conformance:12-kokoro
+          - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::EdgeTTS rejects truncated stream
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::CloudVoice deduplicates concurrent fetches
@@ -710,12 +721,18 @@ features:
       ios:
         status: done
         tests:
+          - conformance:12-kokoro
+          - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::EdgeTTS rejects truncated stream
           - e2e:07-companion-voices-and-about.e2e.ts
       android:
         status: done
         tests:
+          - conformance:12-kokoro
+          - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
+          - android:app/src/test/java/app/yuyue/speech/PokkaVoiceTest.kt::PokkaVoiceTest
           - android:app/src/test/java/app/yuyue/speech/CloudVoiceTest.kt::CloudVoiceTest
           - android:app/src/test/java/app/yuyue/speech/EdgeTTSTest.kt::EdgeTTSTest
           - android:app/src/test/java/app/yuyue/speech/ModelDownloadTest.kt::ModelDownloadTest
@@ -723,9 +740,43 @@ features:
       windows:
         status: done
         tests:
+          - conformance:12-kokoro
+          - rust:yuyue-core/src/pokka.rs::builtin_voices_and_manifests_match_upstream_counts
+          - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaVoiceModelLanguageNormalizationTierSupportAndEngineClassificationWork
           - windows:Yuyue.Tests/UpstreamParityTests.cs::KokoroModel_Exposes32CuratedSpeakersAndCoreFfiWorks
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
           - e2e:07-companion-voices-and-about.e2e.ts
+
+  - id: listening.offline_pokka
+    title: Pokka 1.1 双档多语种离线朗读（精简版 15 语 / 标准版 25 语含粤语）与本地无原文克隆
+    owner_layer: core+native
+    testing_ref: 二.5-8
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pokka.rs::language_normalization_and_tier_support
+          - rust:yuyue-core/src/pokka.rs::pkv_roundtrip_and_resampling
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pokka.rs::language_normalization_and_tier_support
+          - rust:yuyue-core/src/pokka.rs::pkv_roundtrip_and_resampling
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::pokkaCatalogCoversDualTiersAndRoutesEngineMetrics
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pokka.rs::language_normalization_and_tier_support
+          - rust:yuyue-core/src/pokka.rs::pkv_roundtrip_and_resampling
+          - android:app/src/test/java/app/yuyue/speech/PokkaVoiceTest.kt::PokkaVoiceTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pokka.rs::language_normalization_and_tier_support
+          - rust:yuyue-core/src/pokka.rs::pkv_roundtrip_and_resampling
+          - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaVoiceModelLanguageNormalizationTierSupportAndEngineClassificationWork
+          - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaClonedVoicePathHelperDetectsValidPkvFile
 
   - id: listening.background_and_media_controls
     title: 后台继续听与锁屏/耳机/任务栏媒体控制

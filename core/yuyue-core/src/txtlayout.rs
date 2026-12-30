@@ -223,10 +223,24 @@ impl YuyueCore {
         let progress = format!("progress/{book}/{}", store.device());
         if let Some(p) = store.get(&progress, "position")? {
             let (section, sentence) = map(p["section"].as_u64().unwrap_or(0), p["sentence"].as_u64().unwrap_or(0));
+            let new_frac = fraction(new, Position { section, sentence });
             let mut p = p.clone();
+            if let Some(frontier) = p["furthestSection"].as_u64() {
+                let frontier_sen = p["furthestSentence"].as_u64().unwrap_or(0);
+                let (mapped_sec, mapped_sen) = map(frontier, frontier_sen);
+                let (f_sec, f_sen) = if (mapped_sec, mapped_sen) >= (section, sentence) {
+                    (mapped_sec, mapped_sen)
+                } else {
+                    (section, sentence)
+                };
+                let f_frac = fraction(new, Position { section: f_sec, sentence: f_sen }).max(new_frac);
+                p["furthestSection"] = json!(f_sec);
+                p["furthestSentence"] = json!(f_sen);
+                p["furthestFraction"] = json!(f_frac);
+            }
             p["section"] = json!(section);
             p["sentence"] = json!(sentence);
-            p["fraction"] = json!(fraction(new, Position { section, sentence }));
+            p["fraction"] = json!(new_frac);
             pending.push((progress, "position", p));
         }
         if move_notes {

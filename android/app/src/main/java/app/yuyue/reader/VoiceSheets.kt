@@ -62,6 +62,8 @@ import app.yuyue.speech.KokoroVoice
 import app.yuyue.speech.NeuTtsModel
 import app.yuyue.speech.NeuTtsVoice
 import app.yuyue.speech.Player
+import app.yuyue.speech.PokkaModel
+import app.yuyue.speech.PokkaVoice
 import app.yuyue.speech.SystemVoice
 import app.yuyue.speech.Voices
 import app.yuyue.t
@@ -72,6 +74,7 @@ import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.CharacterAge
 import uniffi.yuyue_core.CharacterGender
 import uniffi.yuyue_core.CastCharacter
+import uniffi.yuyue_core.PokkaTier
 import uniffi.yuyue_core.VoiceCard
 import uniffi.yuyue_core.YuyueCore
 import java.io.File
@@ -148,6 +151,100 @@ fun PrepareBetterVoiceRow(core: YuyueCore, dataDir: File, language: String) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { KokoroModel.startDownload(core, dataDir) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PreparePokkaRow(dataDir: File, language: String) {
+    if (!PokkaModel.supportsLanguage(language) || PokkaModel.deviceUnsupported) return
+    val targetTier = PokkaModel.requiredTierForLanguage(language)
+    val st = PokkaModel.stateFor(targetTier)
+    val satisfied = if (targetTier == PokkaTier.STANDARD) {
+        PokkaModel.installed(dataDir, PokkaTier.STANDARD)
+    } else {
+        PokkaModel.activeTier(dataDir) != null
+    }
+    if (st is PokkaModel.State.Ready || satisfied) return
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(YY.c.bg)
+            .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+            .padding(horizontal = 11.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when {
+            !PokkaModel.tierSupported(targetTier) || st is PokkaModel.State.Unsupported -> {
+                Text(t("当前设备内存不足，暂不支持该语种的 Pokka 标准版"), fontSize = 11.5.sp, color = YY.c.t3, modifier = Modifier.weight(1f))
+            }
+            st is PokkaModel.State.Downloading -> {
+                val pct = (st.progress * 100).roundToInt().coerceIn(0, 99)
+                Text(
+                    t("正在下载 Pokka 离线语音 %lld%%", pct.toLong()),
+                    fontSize = 11.5.sp,
+                    color = YY.c.t2,
+                    style = YY.tnum,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .width(72.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(YY.c.inset),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(st.progress.toFloat().coerceIn(0.03f, 1f))
+                            .height(3.dp)
+                            .background(YY.tint.accent),
+                    )
+                }
+                Text(
+                    t("取消"),
+                    fontSize = 11.sp,
+                    color = YY.c.t3,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { PokkaModel.cancelDownload(targetTier) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            st is PokkaModel.State.Failed -> {
+                Text(t("Pokka 离线语音下载失败"), fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+                Text(
+                    t("再试"),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.c.danger,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { PokkaModel.startDownload(dataDir, targetTier) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            else -> {
+                val label = if (targetTier == PokkaTier.STANDARD) {
+                    t("Pokka 标准版（含粤语）· 约 497 MB")
+                } else {
+                    t("Pokka 离线语音 · 约 162 MB")
+                }
+                Text(label, fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+                Text(
+                    t("下载"),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.tint.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { PokkaModel.startDownload(dataDir, targetTier) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -264,6 +361,7 @@ fun VoicePickerSheet(
 ) {
     var route by remember { mutableStateOf<PickerSubRoute>(PickerSubRoute.List) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var showAllLanguages by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
@@ -280,8 +378,25 @@ fun VoicePickerSheet(
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(t("声音"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, modifier = Modifier.weight(1f))
+                        val chipShape = RoundedCornerShape(999.dp)
+                        Box(
+                            Modifier
+                                .clip(chipShape)
+                                .background(if (showAllLanguages) YY.tint.accentSoft else YY.c.inset)
+                                .border(0.5.dp, if (showAllLanguages) YY.tint.accent.copy(alpha = 0.45f) else YY.c.line, chipShape)
+                                .clickable { showAllLanguages = !showAllLanguages }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                t("全部语言"),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (showAllLanguages) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (showAllLanguages) YY.tint.accent else YY.c.t2,
+                            )
+                        }
                         Box(
                             Modifier
                                 .offset(x = 9.dp)
@@ -321,6 +436,7 @@ fun VoicePickerSheet(
                             selectedId = selectedId,
                             sampleText = previewSampleLine(nextBookSentence, language),
                             refreshKey = refreshTick,
+                            showAllLanguages = showAllLanguages,
                             readyVoiceId = readyVoiceId,
                             onPickFollowNarrator = null,
                             onPickVoice = { v ->
@@ -367,7 +483,9 @@ fun VoicePickerSheet(
                         onCancel = { route = PickerSubRoute.List },
                         onSaved = { card ->
                             refreshTick++
-                            val voice: BookVoice = ClonedVoices.find(card.id)?.takeIf { it.isReady } ?: CardVoice(card)
+                            val voice: BookVoice = ClonedVoices.resolvePokkaVoice(card.id, card.name, card.lang)
+                                ?: ClonedVoices.find(card.id)?.takeIf { it.isReady }
+                                ?: CardVoice(card)
                             scope.launch {
                                 onSelect(voice)
                                 dismiss()
@@ -429,6 +547,7 @@ fun VoiceGroupsContent(
     selectedId: String?,
     sampleText: String,
     refreshKey: Int = 0,
+    showAllLanguages: Boolean = false,
     readyVoiceId: String? = null,
     followTitle: String? = null,
     followSubtitle: String? = null,
@@ -441,6 +560,8 @@ fun VoiceGroupsContent(
     val scope = rememberCoroutineScope()
     val kokoroState = KokoroModel.state
     val neuTtsState = NeuTtsModel.state
+    val pokkaStateKey = Triple(PokkaModel.miniState::class, PokkaModel.standardState::class, PokkaModel.preferredTier)
+    var pokkaVoices by remember { mutableStateOf<List<PokkaVoice>>(emptyList()) }
     var neuTtsVoices by remember { mutableStateOf<List<NeuTtsVoice>>(emptyList()) }
     var kokoroVoices by remember { mutableStateOf<List<KokoroVoice>>(emptyList()) }
     var recommended by remember { mutableStateOf<List<VoiceCard>>(emptyList()) }
@@ -479,20 +600,22 @@ fun VoiceGroupsContent(
 
     DisposableEffect(Unit) { onDispose { stopLocalPreview() } }
 
-    LaunchedEffect(language, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class) {
+    LaunchedEffect(language, showAllLanguages, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
         if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         withContext(Dispatchers.IO) {
             KokoroModel.register(core, dataDir)
-            val neu = NeuTtsModel.voices(dataDir, language)
-            val kok = KokoroModel.voices(core, dataDir, language)
+            val pok = if (showAllLanguages) PokkaModel.voices(dataDir) else PokkaModel.voices(dataDir, language)
+            val neu = if (showAllLanguages) NeuTtsModel.voices(dataDir) else NeuTtsModel.voices(dataDir, language)
+            val kok = if (showAllLanguages) KokoroModel.voices(core, dataDir) else KokoroModel.voices(core, dataDir, language)
             val rec = emptyList<VoiceCard>()
             val cCards = core.cardsCloned()
             val des = emptyList<VoiceCard>()
-            val cld = CloudVoice.all().filter { it.speaks(language) }
+            val cld = if (showAllLanguages) CloudVoice.all() else CloudVoice.all().filter { it.speaks(language) }
             val sys = SystemVoice.Engine.voices()
-                .filter { it.speaks(language) }
+                .let { list -> if (showAllLanguages) list else list.filter { it.speaks(language) } }
                 .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
+            pokkaVoices = pok
             neuTtsVoices = neu
             kokoroVoices = kok
             recommended = rec
@@ -575,6 +698,7 @@ fun VoiceGroupsContent(
         if (previewFailedKey == key) previewError ?: t("试听暂不可用，请检查网络或稍后再试") else null
 
     val hasFollowRow = roleName != null && onPickFollowNarrator != null
+    val showPokka = (showAllLanguages || PokkaModel.supportsLanguage(language)) && !PokkaModel.deviceUnsupported
     val showNeuTts = NeuTtsModel.supportsLanguage(language) && !NeuTtsModel.deviceUnsupported
     val showRecommended = CardVoice.speaksLanguage(language)
 
@@ -600,6 +724,23 @@ fun VoiceGroupsContent(
     }
 
     // 1. 本机离线
+    if (showPokka) {
+        PokkaVoiceGroupSection(
+            dataDir = dataDir,
+            language = language,
+            pokkaVoices = pokkaVoices,
+            roleName = roleName,
+            roles = roles,
+            selectedId = selectedId,
+            readyVoiceId = readyVoiceId,
+            hasAboveSection = hasFollowRow,
+            previewStateOf = ::previewStateOf,
+            previewErrorOf = ::previewErrorOf,
+            onPreview = { playPreview(it) },
+            onPickVoice = onPickVoice,
+        )
+    }
+
     if (showNeuTts) {
         NeuTtsVoiceGroupSection(
             dataDir = dataDir,
@@ -609,7 +750,7 @@ fun VoiceGroupsContent(
             roles = roles,
             selectedId = selectedId,
             readyVoiceId = readyVoiceId,
-            hasAboveSection = hasFollowRow,
+            hasAboveSection = hasFollowRow || showPokka,
             previewStateOf = ::previewStateOf,
             previewErrorOf = ::previewErrorOf,
             onPreview = { playPreview(it) },
@@ -623,7 +764,7 @@ fun VoiceGroupsContent(
         YYLabel(
             t("本机离线 · Kokoro"),
             if (kokoroVoices.isNotEmpty() || recommended.isNotEmpty()) t("跨端离线好声音") else null,
-            top = if (!hasFollowRow && !showNeuTts) 4.dp else YY.s(18),
+            top = if (!hasFollowRow && !showPokka && !showNeuTts) 4.dp else YY.s(18),
         )
         YYGroup {
             when {
@@ -744,28 +885,29 @@ fun VoiceGroupsContent(
     }
 
     // 2. 我的
-    YYLabel(t("我的"), t("参考音色与克隆"), top = if (!hasFollowRow && !showRecommended) 4.dp else YY.s(18))
+    YYLabel(t("我的"), t("参考音色与克隆"), top = if (!hasFollowRow && !showPokka && !showNeuTts && !showRecommended) 4.dp else YY.s(18))
     YYGroup {
         for (card in clonedCards) {
+            val pokka = ClonedVoices.resolvePokkaVoice(card.id, card.name, card.lang)
             val eleven = ClonedVoices.find(card.id)?.takeIf { it.isReady }
-            val v: BookVoice = eleven ?: CardVoice(card)
+            val v: BookVoice = pokka ?: eleven ?: CardVoice(card)
             val toneCount = card.clips.size
-            val sub = if (eleven != null) {
-                "ElevenLabs"
-            } else {
-                t("参考音频已保存（%lld 档语气）· 连接 ElevenLabs 后可朗读", toneCount.toLong())
+            val sub = when {
+                pokka != null -> t("Pokka 本地离线克隆")
+                eleven != null -> "ElevenLabs"
+                else -> t("参考音频已保存（%lld 档语气）· 连接 ElevenLabs 或生成 Pokka 本地音色后可朗读", toneCount.toLong())
             }
             row {
                 VoiceChoiceRow(
                     avatar = card.name.take(1).ifEmpty { t("我") },
                     title = card.name,
-                    badge = t("克隆"),
-                    badgeAccent = false,
+                    badge = if (pokka != null) t("离线克隆") else t("克隆"),
+                    badgeAccent = pokka != null,
                     subtitle = sub,
                     selected = selectedId == card.id,
                     previewState = previewStateOf(card.id),
                     error = previewErrorOf(card.id),
-                    onPreview = if (eleven != null) ({ playPreview(v) }) else null,
+                    onPreview = if (pokka != null || eleven != null) ({ playPreview(v) }) else null,
                     onMore = { onOpenDetail(card.id) },
                     onClick = { onPickVoice(v) },
                 )
@@ -1058,6 +1200,131 @@ internal fun previewSampleLine(raw: String?, language: String): String {
     val cut = cleaned.indexOfAny(breaks, startIndex = minCut)
     if (cut in minCut..maxLen) return cleaned.substring(0, cut + 1)
     return cleaned.take(maxLen)
+}
+
+@Composable
+private fun PokkaVoiceGroupSection(
+    dataDir: File,
+    language: String,
+    pokkaVoices: List<PokkaVoice>,
+    roleName: String?,
+    roles: List<CastCharacter>,
+    selectedId: String?,
+    readyVoiceId: String?,
+    hasAboveSection: Boolean,
+    previewStateOf: (String) -> PreviewState,
+    previewErrorOf: (String) -> String?,
+    onPreview: (BookVoice) -> Unit,
+    onPickVoice: (BookVoice) -> Unit,
+) {
+    val targetTier = PokkaModel.requiredTierForLanguage(language)
+    val st = PokkaModel.stateFor(targetTier)
+    val activeTier = PokkaModel.activeTier(dataDir)
+    val headerSub = when {
+        pokkaVoices.isEmpty() -> null
+        activeTier == PokkaTier.STANDARD -> t("25 语自然离线旁白")
+        else -> t("15 语自然离线旁白")
+    }
+    YYLabel(
+        t("Pokka 离线语音"),
+        headerSub,
+        top = if (!hasAboveSection) 4.dp else YY.s(18),
+    )
+    YYGroup {
+        when {
+            !PokkaModel.tierSupported(targetTier) || st is PokkaModel.State.Unsupported -> {
+                row {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("当前设备内存不足，暂不支持该语种的 Pokka 标准版"), fontSize = 12.sp, color = YY.c.t3)
+                    }
+                }
+            }
+            pokkaVoices.isEmpty() -> {
+                row {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val subLine = if (targetTier == PokkaTier.STANDARD) {
+                            t("25 语含粤语 · 断网可用")
+                        } else {
+                            t("15 语 30 音色 · 断网可用")
+                        }
+                        when (st) {
+                            is PokkaModel.State.Downloading -> {
+                                val pct = (st.progress * 100).roundToInt().coerceIn(0, 99)
+                                Column(Modifier.weight(1f)) {
+                                    Text(t("正在下载 Pokka 离线语音 %lld%%", pct.toLong()), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1, style = YY.tnum)
+                                    Text(subLine, fontSize = 10.5.sp, color = YY.c.t3)
+                                }
+                                YYButton(t("取消"), kind = ButtonKind.Raised, size = ButtonSize.Small) {
+                                    PokkaModel.cancelDownload(targetTier)
+                                }
+                            }
+                            PokkaModel.State.Failed -> {
+                                Column(Modifier.weight(1f)) {
+                                    Text(t("Pokka 离线语音下载失败"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                                    Text(t("检查网络后重试"), fontSize = 10.5.sp, color = YY.c.t3)
+                                }
+                                YYButton(t("再试"), kind = ButtonKind.Main, size = ButtonSize.Small) {
+                                    PokkaModel.startDownload(dataDir, targetTier)
+                                }
+                            }
+                            else -> {
+                                val title = if (targetTier == PokkaTier.STANDARD) {
+                                    t("Pokka 标准版（含粤语）· 约 497 MB")
+                                } else {
+                                    t("Pokka 离线语音 · 约 162 MB")
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                                    Text(subLine, fontSize = 10.5.sp, color = YY.c.t3)
+                                }
+                                YYButton(t("下载"), kind = ButtonKind.Main, size = ButtonSize.Small) {
+                                    PokkaModel.startDownload(dataDir, targetTier)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                val primaryId = pokkaVoices.firstOrNull { it.spec.narrator }?.id ?: pokkaVoices.first().id
+                for (pv in pokkaVoices) {
+                    val used = roles.filter { it.voiceOverride == pv.id && it.name != roleName }.map { it.name }
+                    val isReady = pv.id == readyVoiceId
+                    val isDef = pv.id == primaryId
+                    val badge = when {
+                        isReady -> t("刚下好")
+                        isDef -> t("默认旁白")
+                        pv.spec.narrator -> t("旁白")
+                        else -> null
+                    }
+                    val sub = if (used.isNotEmpty()) {
+                        t("%@在用", used.joinToString(t("、"))) + " · " + pv.summaryLine
+                    } else {
+                        pv.summaryLine
+                    }
+                    row {
+                        VoiceChoiceRow(
+                            avatar = pv.name.take(1).ifEmpty { "语" },
+                            title = pv.name,
+                            badge = badge,
+                            badgeAccent = isReady || isDef,
+                            subtitle = sub,
+                            selected = selectedId == pv.id,
+                            previewState = previewStateOf(pv.id),
+                            error = previewErrorOf(pv.id),
+                            onPreview = { onPreview(pv) },
+                            onMore = null,
+                            onClick = { onPickVoice(pv) },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

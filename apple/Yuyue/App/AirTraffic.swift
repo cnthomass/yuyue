@@ -338,6 +338,8 @@ enum AirTraffic {
 
     nonisolated static func ttsEngine(for voice: (any Voice)?) -> String {
         switch voice {
+        case is PokkaVoice, is PokkaClonedVoice:
+            return "local_pokka"
         case is NeuTtsVoice, is NeuTtsClonedVoice:
             return "local_neutts"
         case is KokoroVoice:
@@ -357,6 +359,7 @@ enum AirTraffic {
         guard let id = voiceID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty else {
             return "other"
         }
+        if id.hasPrefix("pokka.") { return "local_pokka" }
         if id.hasPrefix("neutts.") { return "local_neutts" }
         if id.hasPrefix("kokoro.") { return "local_kokoro" }
         if id.hasPrefix("system.") { return "system" }

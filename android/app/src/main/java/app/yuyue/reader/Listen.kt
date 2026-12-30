@@ -185,10 +185,12 @@ private fun VoiceRow(
     val language = player.language
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val pokkaState = app.yuyue.speech.PokkaModel.state
+    val pokkaDownloading = app.yuyue.speech.PokkaModel.isDownloadingAny
     var previewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
-    LaunchedEffect(language, kokoroState, neuTtsState, player.spot?.section, player.voiceVersion, current?.id) {
+    LaunchedEffect(language, kokoroState, neuTtsState, pokkaState, player.spot?.section, player.voiceVersion, current?.id) {
         onCurrentChanged(player.currentVoice(language))
     }
     Row(
@@ -209,7 +211,7 @@ private fun VoiceRow(
             val subText = when {
                 player.readyOfflineVoice != null -> t("离线声音「%@」已就绪 · 点击右侧切换声音", Voices.title(player.readyOfflineVoice!!))
                 (v is SystemVoice || (v as? app.yuyue.speech.CloudVoice)?.provider == app.yuyue.speech.CloudVoice.Provider.Free) &&
-                    kokoroState is app.yuyue.speech.KokoroModel.State.Downloading ->
+                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || pokkaDownloading) ->
                     t("离线旁白下载中，下载完成后将提示切换")
                 else ->
                     listOf(language, if (v?.isOffline == false) t("云端（已读内容本地缓存）") else t("本地离线")).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -279,7 +281,19 @@ private fun VoiceRow(
     }
 }
 
-private fun sample(language: String) = if (language.lowercase().startsWith("zh")) "你好，我来给你读这本书。" else "Hello, I'll read this book to you."
+private fun sample(language: String): String = when (Player.canonicalLanguage(language)) {
+    "zh" -> "你好，我来给你读这本书。"
+    "yue" -> "你好，我嚟同你读呢本书。"
+    "ja" -> "こんにちは、この本を朗読します。"
+    "fr" -> "Bonjour, je vais vous lire ce livre."
+    "ko" -> "안녕하세요, 이 책을 읽어 드릴게요."
+    "de" -> "Hallo, ich lese dir dieses Buch vor."
+    "es" -> "Hola, te leeré este libro."
+    "it" -> "Ciao, ti leggerò questo libro."
+    "pt" -> "Olá, vou ler este livro para você."
+    "ru" -> "Привет, я прочитаю тебе эту книгу."
+    else -> "Hello, I'll read this book to you."
+}
 
 private val rates = listOf(0.8f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f)
 

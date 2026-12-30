@@ -161,6 +161,7 @@ class ConformanceTest {
                     "assert_progress" -> {
                         val core = cores.getValue(step["device"] as String)
                         val bookId = vars.getValue(step["book"] as String)
+                        (step["furthest_section"] as? Number)?.let { assertEquals(ctx, it.toInt().toUInt(), core.furthestSection(bookId)) }
                         val got = if (step["kind"] == "own") core.progress(bookId) else core.latestProgress(bookId)
                         if (step["present"] as Boolean) assertNotNull(ctx, got) else assertNull(ctx, got)
                         if (got != null) {
@@ -293,6 +294,11 @@ class ConformanceTest {
                         val counts = cores.getValue(step["device"] as String).snapshotCounts()
                         (step["min_books"] as? Number)?.let { assertTrue(ctx, counts.books >= it.toInt().toUInt()) }
                         (step["min_notes"] as? Number)?.let { assertTrue(ctx, counts.notes >= it.toInt().toUInt()) }
+                    }
+                    "assert_kokoro_clauses" -> {
+                        val core = cores.getValue(step["device"] as String)
+                        val got = core.kokoroClauses(step["text"] as String, step["lang"] as String)
+                        assertEquals(ctx, step["expected_texts"] as List<String>, got)
                     }
                     "assert_page_sentences" -> {
                         val got = pageSentences(step["text"] as String).map { it.text }

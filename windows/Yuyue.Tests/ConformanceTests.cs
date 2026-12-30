@@ -136,6 +136,8 @@ public sealed class ConformanceTests
                     {
                         var core = cores[step.GetProperty("device").GetString()!];
                         string bookId = vars[step.GetProperty("book").GetString()!];
+                        if (step.TryGetProperty("furthest_section", out var furthest))
+                            Assert.Equal(furthest.GetUInt32(), core.FurthestSection(bookId));
                         string kind = step.GetProperty("kind").GetString()!;
                         var got = kind == "own" ? core.Progress(bookId) : core.LatestProgress(bookId);
                         bool present = step.GetProperty("present").GetBoolean();
@@ -348,6 +350,14 @@ public sealed class ConformanceTests
                             Assert.True(counts.Books >= mb.GetUInt32(), $"{ctx}: books {counts.Books}");
                         if (step.TryGetProperty("min_notes", out var mn))
                             Assert.True(counts.Notes >= mn.GetUInt32(), $"{ctx}: notes {counts.Notes}");
+                        break;
+                    }
+                    case "assert_kokoro_clauses":
+                    {
+                        var core = cores[step.GetProperty("device").GetString()!];
+                        var got = core.KokoroClauses(step.GetProperty("text").GetString()!, step.GetProperty("lang").GetString()!);
+                        var expected = step.GetProperty("expected_texts").EnumerateArray().Select(e => e.GetString()!).ToArray();
+                        Assert.Equal(expected, got);
                         break;
                     }
                     case "assert_page_sentences":

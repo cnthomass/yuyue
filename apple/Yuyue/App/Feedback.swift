@@ -10,9 +10,9 @@ import UIKit
 import AppKit
 #endif
 
-/// 反馈: single-channel private submission to AirFeedback (never public, no email collected).
-/// Images are downscaled and re-encoded as stripped JPEGs; drafts persist locally until sent
-/// or explicitly cleared.
+/// 反馈: single-channel submission to AirFeedback (no email collected; feedback and screenshots
+/// are published on GitHub). Images are downscaled and re-encoded as stripped JPEGs; drafts
+/// persist locally until sent or explicitly cleared.
 @Observable
 final class Feedback {
     static let shared = Feedback()
@@ -473,8 +473,8 @@ final class Feedback {
     }
 }
 
-/// Single-channel private feedback form: upfront one-way email notice (Route A), message + up to 4
-/// images, optional device info, and sticky private-send footer.
+/// Single-channel feedback form: upfront one-way email notice (Route A), message + up to 4
+/// images, optional device info, and sticky submit footer with GitHub public-tracking notice.
 struct FeedbackForm: View {
     let close: () -> Void
     @State private var text = ""
@@ -1163,13 +1163,14 @@ struct FeedbackForm: View {
     }
 
     private var privacyNotice: some View {
-        HStack(spacing: YYUI.s(5)) {
-            Image(systemName: "lock.fill")
+        HStack(alignment: .firstTextBaseline, spacing: YYUI.s(5)) {
+            Image(systemName: "info.circle")
                 .font(YYUI.font(10.5, .medium))
-                .foregroundStyle(YYColor.ok)
-            Text("仅发给开发者，不会公开 · 匿名提交不提供回复")
+                .foregroundStyle(YYColor.t3)
+            Text("反馈和截图会公开到 GitHub · 匿名提交不提供回复")
                 .font(YYUI.font(11.5))
                 .foregroundStyle(YYColor.t2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
@@ -1295,11 +1296,11 @@ struct FeedbackForm: View {
                 Text("已发给开发者，谢谢")
                     .font(YYUI.font(17, .semibold))
                     .foregroundStyle(YYColor.t1)
-                Text("这条反馈仅开发者可见，不会公开。")
+                Text("这条反馈和截图会公开到 GitHub。")
                     .font(YYUI.font(12.5))
                     .foregroundStyle(YYColor.t2)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 280)
+                    .frame(maxWidth: 300)
 
                 VStack(alignment: .leading, spacing: YYUI.s(8)) {
                     HStack(spacing: YYUI.s(6)) {

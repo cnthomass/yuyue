@@ -36,7 +36,7 @@ val BookSummary.recordLine: String
             if (status == ReadingStatus.READING) startedAt?.let { return t("%@开始", dayText(it)) }
             return status.title
         }
-        if (progress <= 0) return if (readMinutes > 0u) t("约 %@", hoursText(readMinutes.toInt())) else t("未开始")
+        if (effectiveProgress <= 0) return if (readMinutes > 0u) t("约 %@", hoursText(readMinutes.toInt())) else t("未开始")
         val lead = if (format == uniffi.yuyue_core.BookFormat.AUDIO) t("听到 %@", percent) else t("读到 %@", percent)
         return "$lead · $remaining"
     }
@@ -47,7 +47,7 @@ val BookSummary.restLine: String
         ReadingStatus.FINISHED -> finishedAt?.let { t("%@读完", dayText(it)) } ?: t("读过")
         ReadingStatus.PAUSED, ReadingStatus.DROPPED -> {
             val at = if (record) (startedAt ?: addedAt) else (openedAt ?: addedAt)
-            val place = if (!record && progress > 0) t("停在 %@", percent) else ""
+            val place = if (!record && effectiveProgress > 0) t("停在 %@", percent) else ""
             listOf(place, agoText(at)).filter { it.isNotEmpty() }.joinToString(" · ")
         }
         else -> recordLine
@@ -108,7 +108,7 @@ data class ChapterRow(val id: Int, val number: Int, val title: String, val secti
 
 object Chapters {
     /** The chapters from the book's contents (top level), or its sections when it has none. */
-    fun rows(detail: BookDetail, position: Position?): List<ChapterRow> {
+    fun rows(detail: BookDetail, position: Position?, furthestSection: UInt = 0u, furthestProgress: Double = 0.0): List<ChapterRow> {
         val sections = detail.sections
         val first = detail.start
         fun isText(i: UInt) = i.toInt() in sections.indices && sections[i.toInt()].kind == SectionKind.TEXT && sections[i.toInt()].linear
@@ -136,7 +136,8 @@ object Chapters {
             val spanUnits = span.sumOf { units.getOrElse(it) { 0.0 } }
             val state = when {
                 detail.summary.status == ReadingStatus.FINISHED || at >= to -> ChapterRow.State.Read
-                at >= from && position != null -> {
+                at < from && (furthestSection.toLong() >= to || (to == sections.size && furthestProgress >= 0.985)) -> ChapterRow.State.Read
+                at >= from && at < sections.size && position != null -> {
                     val before = span.filter { it < at }.sumOf { units[it] }
                     val inSection = position.sentence.toDouble() / maxOf(1, sections[at].sentences.toInt())
                     ChapterRow.State.Current(minOf(0.99, (before + inSection * units[at]) / maxOf(1.0, spanUnits)))

@@ -64,11 +64,13 @@ public sealed partial class SettingsView : UserControl, ITabContent
         }
         if (_activePage is "storage" or "data" or "sync")
             RenderActivePage();
+        UpdateSyncRelativeRefreshTimer();
     }
     public void OnTabDeactivated()
     {
         _isTabActive = false;
         UpdateCaptionPreviewVisibility();
+        UpdateSyncRelativeRefreshTimer();
     }
     public void SetHostWindowHidden(bool hidden)
     {
@@ -134,8 +136,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _disposed = true;
         _savedPillTimer?.Stop();
         _searchDebounceTimer?.Stop();
+        _syncRefreshTimer?.Stop();
         _library.PrefsSaved -= OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved -= OnLibraryReaderSettingsSaved;
+        _library.Sync.StatusChanged -= OnSyncStatusChanged;
+        _library.Pokka.StateChanged -= OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged -= OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged -= OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged -= OnVoiceModelStateChanged;
@@ -169,6 +174,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private int _storageLoadGen;
     private DispatcherTimer? _savedPillTimer;
     private DispatcherTimer? _searchDebounceTimer;
+    private DispatcherTimer? _syncRefreshTimer;
     private readonly Dictionary<string, object?> _prefsRawSnapshot = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _prefsPropSnapshot = new(StringComparer.Ordinal);
     private ReaderSettings? _readerSettingsSnapshot;
@@ -177,6 +183,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private CancellationTokenSource? _oneDriveAuthCts;
     private CancellationTokenSource? _openRouterAuthCts;
 
+    private FluentSettingsCard? _pokkaCard;
+    private Button? _pokkaBtn;
+    private Button? _pokkaListenBtn;
+    private Button? _pokkaCancelBtn;
+    private Button? _pokkaRemoveBtn;
     private FluentSettingsCard? _neuTtsCard;
     private Button? _neuTtsBtn;
     private Button? _neuTtsListenBtn;
@@ -234,11 +245,50 @@ public sealed partial class SettingsView : UserControl, ITabContent
         CaptureSettingsSnapshots();
         _library.PrefsSaved += OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved += OnLibraryReaderSettingsSaved;
+        _library.Sync.StatusChanged += OnSyncStatusChanged;
+        _library.Pokka.StateChanged += OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged += OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged += OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged += OnVoiceModelStateChanged;
         _library.Fonts.Changed += OnFontShelfChanged;
         ApplyAppearance();
+        UpdateSyncRelativeRefreshTimer();
+    }
+
+    private void OnSyncStatusChanged()
+    {
+        if (_disposed) return;
+        _uiQueue.TryEnqueue(() =>
+        {
+            if (!_disposed && _activePage == "sync" && string.IsNullOrWhiteSpace(_searchQuery))
+                RenderActivePage();
+        });
+    }
+
+    private void UpdateSyncRelativeRefreshTimer()
+    {
+        bool shouldRun = !_disposed && _isTabActive && _activePage == "sync";
+        if (!shouldRun)
+        {
+            _syncRefreshTimer?.Stop();
+            return;
+        }
+        if (_syncRefreshTimer is null)
+        {
+            _syncRefreshTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(30) };
+            _syncRefreshTimer.Tick += (_, _) =>
+            {
+                if (_disposed || !_isTabActive || _activePage != "sync")
+                {
+                    _syncRefreshTimer?.Stop();
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(_searchQuery))
+                    RenderActivePage();
+            };
+        }
+        if (!_syncRefreshTimer.IsEnabled)
+            _syncRefreshTimer.Start();
     }
 
     private void OnFontShelfChanged()
@@ -552,6 +602,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private void RenderActivePage()
     {
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        _pokkaCard = null;
+        _pokkaBtn = null;
+        _pokkaListenBtn = null;
+        _pokkaCancelBtn = null;
+        _pokkaRemoveBtn = null;
         _neuTtsCard = null;
         _neuTtsBtn = null;
         _neuTtsListenBtn = null;
@@ -579,6 +634,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         DisposeCaptionPreview();
         _storageLoadGen++;
         PageBodyStack.Children.Clear();
+        UpdateSyncRelativeRefreshTimer();
 
         if (!string.IsNullOrWhiteSpace(_searchQuery))
         {
@@ -938,6 +994,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.GlossColor)] = "注释颜色",
         [nameof(DevicePrefs.VoiceId)] = "中文朗读声音",
         [nameof(DevicePrefs.VoiceIdEn)] = "英文朗读声音",
+        [nameof(DevicePrefs.VoiceIdsByLanguage)] = "各语种朗读声音",
         [nameof(DevicePrefs.SpeechRate)] = "朗读语速",
         [nameof(DevicePrefs.AiProvider)] = "书伴服务商",
         [nameof(DevicePrefs.AiModel)] = "书伴模型",

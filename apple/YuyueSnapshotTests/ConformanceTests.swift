@@ -92,6 +92,10 @@ struct ConformanceTests {
             case "assert_progress":
                 let core = try #require(cores[step["device"] as? String ?? ""])
                 let bookId = try #require(vars[step["book"] as? String ?? ""])
+                if let expected = step["furthest_section"] as? Int {
+                    let furthest = try core.furthestSection(bookId: bookId)
+                    #expect(Int(furthest) == expected)
+                }
                 let kind = try #require(step["kind"] as? String)
                 let got = kind == "own" ? try core.progress(bookId: bookId) : try core.latestProgress(bookId: bookId)
                 let present = try #require(step["present"] as? Bool)
@@ -248,6 +252,12 @@ struct ConformanceTests {
                 let counts = try core.snapshotCounts()
                 if let mb = step["min_books"] as? Int { #expect(counts.books >= UInt32(mb)) }
                 if let mn = step["min_notes"] as? Int { #expect(counts.notes >= UInt32(mn)) }
+            case "assert_kokoro_clauses":
+                let core = try #require(cores[step["device"] as? String ?? ""])
+                let text = try #require(step["text"] as? String)
+                let lang = try #require(step["lang"] as? String)
+                let expected = try #require(step["expected_texts"] as? [String])
+                #expect(core.kokoroClauses(text: text, lang: lang) == expected)
             case "assert_page_sentences":
                 let text = try #require(step["text"] as? String)
                 let expected = try #require(step["expected_texts"] as? [String])

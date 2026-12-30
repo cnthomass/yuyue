@@ -3,6 +3,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Windows.Media.MediaProperties;
 using Windows.Media.Transcoding;
 using Windows.Storage;
@@ -1151,6 +1152,228 @@ public sealed class CloudVoiceService
         return sb.ToString();
     }
 
+    public sealed record CustomCloudVoiceItem(string Id, string Name, string Language);
+
+    public IReadOnlyList<CustomCloudVoiceItem> GetCustomVoices(CloudTtsProvider provider)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows) || rows.Count == 0)
+            return Array.Empty<CustomCloudVoiceItem>();
+        return rows
+            .Where(r => r.Length >= 1 && !string.IsNullOrWhiteSpace(r[0]))
+            .Select(r => new CustomCloudVoiceItem(
+                r[0].Trim(),
+                r.Length > 1 && !string.IsNullOrWhiteSpace(r[1]) ? r[1].Trim() : r[0].Trim(),
+                r.Length > 2 ? (r[2] ?? "").Trim() : ""))
+            .ToArray();
+    }
+
+    public void SaveCustomVoice(CloudTtsProvider provider, string id, string? name, string? language = null)
+    {
+        string cleanId = (id ?? "").Trim();
+        if (string.IsNullOrEmpty(cleanId)) return;
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        string trimmedName = (name ?? "").Trim();
+        string displayName = string.IsNullOrEmpty(trimmedName) ? cleanId : trimmedName;
+        string cleanLang = (language ?? "").Trim().Replace('_', '-');
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows))
+        {
+            rows = new List<string[]>();
+            _library.Prefs.CustomCloudVoices[pKey] = rows;
+        }
+        rows.RemoveAll(r => r.Length > 0 && string.Equals(r[0], cleanId, StringComparison.OrdinalIgnoreCase));
+        rows.Insert(0, [cleanId, displayName, cleanLang, "", ""]);
+        _library.SavePrefs();
+    }
+
+    public void RemoveCustomVoice(CloudTtsProvider provider, string id)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows)) return;
+        rows.RemoveAll(r => r.Length > 0 && string.Equals(r[0], id, StringComparison.OrdinalIgnoreCase));
+        if (rows.Count == 0)
+            _library.Prefs.CustomCloudVoices.Remove(pKey);
+        _library.SavePrefs();
+    }
+
+    public CustomTtsAdvancedParams GetAdvancedParams(CloudTtsProvider provider)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (_library.Prefs.CloudVoiceAdvancedParams is not null
+            && _library.Prefs.CloudVoiceAdvancedParams.TryGetValue(pKey, out var adv)
+            && adv is not null)
+        {
+            return new CustomTtsAdvancedParams
+            {
+                ResponseFormat = NormalizeResponseFormat(adv.ResponseFormat),
+                LanguageParamMode = NormalizeLanguageParamMode(adv.LanguageParamMode),
+                CustomLanguageTag = (adv.CustomLanguageTag ?? "").Trim(),
+                DefaultInstructions = (adv.DefaultInstructions ?? "").Trim(),
+                ExtraBodyJson = (adv.ExtraBodyJson ?? "").Trim(),
+                CustomHeadersJson = (adv.CustomHeadersJson ?? "").Trim(),
+            };
+        }
+        return new CustomTtsAdvancedParams();
+    }
+
+    public void SaveAdvancedParams(CloudTtsProvider provider, CustomTtsAdvancedParams adv)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        _library.Prefs.CloudVoiceAdvancedParams ??= new(StringComparer.OrdinalIgnoreCase);
+        _library.Prefs.CloudVoiceAdvancedParams[pKey] = new CustomTtsAdvancedParams
+        {
+            ResponseFormat = NormalizeResponseFormat(adv.ResponseFormat),
+            LanguageParamMode = NormalizeLanguageParamMode(adv.LanguageParamMode),
+            CustomLanguageTag = (adv.CustomLanguageTag ?? "").Trim(),
+            DefaultInstructions = (adv.DefaultInstructions ?? "").Trim(),
+            ExtraBodyJson = (adv.ExtraBodyJson ?? "").Trim(),
+            CustomHeadersJson = (adv.CustomHeadersJson ?? "").Trim(),
+        };
+        _library.SavePrefs();
+    }
+
+    public static string NormalizeResponseFormat(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    {
+        "mp3" => "mp3",
+        "wav" => "wav",
+        "opus" => "opus",
+        "aac" => "aac",
+        _ => "auto",
+    };
+
+    public static string NormalizeLanguageParamMode(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    {
+        "auto" => "auto",
+        "custom" => "custom",
+        _ => "off",
+    };
+
+    public static bool TryValidateJsonObject(string? raw, out string? error)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            error = null;
+            return true;
+        }
+        try
+        {
+            var node = JsonNode.Parse(trimmed);
+            if (node is JsonObject)
+            {
+                error = null;
+                return true;
+            }
+            error = "附加 JSON 参数格式有误，需为 JSON 对象";
+            return false;
+        }
+        catch
+        {
+            error = "附加 JSON 参数格式有误，需为 JSON 对象";
+            return false;
+        }
+    }
+
+    internal static string BuildLocalCustomBodyJson(
+        string model,
+        string voiceId,
+        string plain,
+        string language,
+        CloudVoiceActing act,
+        CustomTtsAdvancedParams adv)
+    {
+        string fmt = NormalizeResponseFormat(adv.ResponseFormat);
+        var root = new JsonObject
+        {
+            ["model"] = model,
+            ["voice"] = voiceId,
+            ["input"] = plain,
+            ["response_format"] = fmt == "auto" ? "wav" : fmt,
+        };
+
+        string langMode = NormalizeLanguageParamMode(adv.LanguageParamMode);
+        if (langMode == "auto")
+        {
+            string resolvedLang = DevicePrefs.VoiceLanguage(language);
+            if (!string.IsNullOrWhiteSpace(resolvedLang))
+                root["language"] = resolvedLang;
+        }
+        else if (langMode == "custom" && !string.IsNullOrWhiteSpace(adv.CustomLanguageTag))
+        {
+            root["language"] = adv.CustomLanguageTag.Trim();
+        }
+
+        string effectiveInstructions = !string.IsNullOrWhiteSpace(act.Instruction)
+            ? act.Instruction.Trim()
+            : (adv.DefaultInstructions ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(effectiveInstructions))
+            root["instructions"] = effectiveInstructions;
+
+        string extraRaw = (adv.ExtraBodyJson ?? "").Trim();
+        if (!string.IsNullOrEmpty(extraRaw))
+        {
+            try
+            {
+                if (JsonNode.Parse(extraRaw) is JsonObject extraObj)
+                {
+                    foreach (var kv in extraObj)
+                    {
+                        if (string.Equals(kv.Key, "input", StringComparison.OrdinalIgnoreCase)) continue;
+                        root[kv.Key] = kv.Value?.DeepClone();
+                    }
+                }
+            }
+            catch { }
+        }
+        return root.ToJsonString();
+    }
+
+    internal static Dictionary<string, string> ParseCustomHeaders(string? raw)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return headers;
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return headers;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                string key = prop.Name.Trim();
+                if (string.IsNullOrEmpty(key)) continue;
+                string val = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.String => prop.Value.GetString() ?? "",
+                    JsonValueKind.Null or JsonValueKind.Undefined => "",
+                    _ => prop.Value.GetRawText(),
+                };
+                if (!string.IsNullOrEmpty(val))
+                    headers[key] = val;
+            }
+        }
+        catch { }
+        return headers;
+    }
+
+    internal static string ComputeCustomParamsSignature(CustomTtsAdvancedParams adv, string url, string model, string language)
+    {
+        string langMode = NormalizeLanguageParamMode(adv.LanguageParamMode);
+        string effectiveLang = langMode == "auto"
+            ? DevicePrefs.VoiceLanguage(language)
+            : (langMode == "custom" ? (adv.CustomLanguageTag ?? "").Trim() : "");
+        string canonical = string.Join("\u001F",
+            (url ?? "").Trim(),
+            (model ?? "").Trim(),
+            NormalizeResponseFormat(adv.ResponseFormat),
+            langMode,
+            effectiveLang,
+            (adv.DefaultInstructions ?? "").Trim(),
+            (adv.ExtraBodyJson ?? "").Trim(),
+            (adv.CustomHeadersJson ?? "").Trim());
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
+        return Convert.ToHexString(digest, 0, 8).ToLowerInvariant();
+    }
+
     public IReadOnlyList<CustomFishVoice> GetCustomFishVoices(CloudTtsProvider provider)
     {
         string pKey = CloudVoiceEntry.ProviderKey(provider);
@@ -1771,14 +1994,39 @@ public sealed class CloudVoiceService
             {
                 if (IsFishProvider(provider))
                     return FishVoicesForProvider(provider, pKey);
+                var merged = new List<CloudVoiceEntry>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var cv in GetCustomVoices(provider))
+                {
+                    if (seen.Add(cv.Id))
+                        merged.Add(new CloudVoiceEntry(provider, cv.Id, cv.Name, string.IsNullOrWhiteSpace(cv.Language) ? null : cv.Language, null, null));
+                }
                 var probed = LocalVoiceProbe.Shared.DiscoveredVoices(provider);
                 if (probed.Count > 0)
-                    return probed.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, string.IsNullOrEmpty(v.Gender) ? null : v.Gender, null)).ToArray();
+                {
+                    foreach (var v in probed)
+                    {
+                        if (seen.Add(v.Id))
+                            merged.Add(new CloudVoiceEntry(provider, v.Id, v.Name, null, string.IsNullOrEmpty(v.Gender) ? null : v.Gender, null));
+                    }
+                    return merged;
+                }
                 var saved = SavedTuples(provider, pKey);
-                if (saved.Count > 0) return saved;
-                return DefaultLocalVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, string.IsNullOrEmpty(v.Gender) ? null : v.Gender, null))
-                    .ToArray();
+                if (saved.Count > 0)
+                {
+                    foreach (var v in saved)
+                    {
+                        if (seen.Add(v.VoiceId))
+                            merged.Add(v);
+                    }
+                    return merged;
+                }
+                foreach (var v in DefaultLocalVoices)
+                {
+                    if (seen.Add(v.Id))
+                        merged.Add(new CloudVoiceEntry(provider, v.Id, v.Name, null, string.IsNullOrEmpty(v.Gender) ? null : v.Gender, null));
+                }
+                return merged;
             }
         }
     }
@@ -2272,7 +2520,7 @@ public sealed class CloudVoiceService
             catch { }
         }
 
-        string cachePath = GetCacheFilePath(pKey, fullVoiceId, plain, act, readingsKey);
+        string cachePath = GetCacheFilePath(pKey, fullVoiceId, plain, act, readingsKey, language);
         if (File.Exists(cachePath))
         {
             try
@@ -2725,19 +2973,14 @@ public sealed class CloudVoiceService
                         ct);
                 }
 
+                var adv = GetAdvancedParams(provider);
                 using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
                 if (!string.IsNullOrEmpty(apiKey))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                var body = new Dictionary<string, object>
-                {
-                    ["model"] = GetSavedModel(provider),
-                    ["voice"] = voiceId,
-                    ["input"] = plain,
-                    ["response_format"] = "wav",
-                };
-                if (!string.IsNullOrWhiteSpace(act.Instruction))
-                    body["instructions"] = act.Instruction;
-                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                foreach (var (hk, hv) in ParseCustomHeaders(adv.CustomHeadersJson))
+                    req.Headers.TryAddWithoutValidation(hk, hv);
+                string bodyJson = BuildLocalCustomBodyJson(GetSavedModel(provider), voiceId, plain, language, act, adv);
+                req.Content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
 
                 HttpResponseMessage resp;
                 try { resp = await LocalHttp.SendAsync(req, ct); }
@@ -3016,7 +3259,7 @@ public sealed class CloudVoiceService
         var act = new CloudVoiceActing();
         var pending = sentences
             .Where(s => CardVoiceEngine.PlainSpokenText(s).Any(char.IsLetterOrDigit))
-            .Where(s => !HasCached(pKey, fullVoiceId, CardVoiceEngine.PlainSpokenText(s), act, ""))
+            .Where(s => !HasCached(pKey, fullVoiceId, CardVoiceEngine.PlainSpokenText(s), act, "", language))
             .Take(8)
             .ToArray();
 
@@ -3317,20 +3560,24 @@ public sealed class CloudVoiceService
         return start < end ? data[start..end].ToArray() : data.ToArray();
     }
 
-    private string ActiveModelCacheTag(string providerKey)
+    private string ActiveModelCacheTag(string providerKey, string language = "")
     {
         if (!CloudVoiceEntry.TryParseProviderKey(providerKey, out var prov)) return "";
         if (prov == CloudTtsProvider.Fish) return ResolveFishTtsModel(prov);
-        if (IsLocalProvider(prov) && IsFishTtsEndpoint(GetSavedUrl(prov))) return ResolveFishTtsModel(prov);
+        if (IsLocalProvider(prov))
+        {
+            if (IsFishTtsEndpoint(GetSavedUrl(prov))) return ResolveFishTtsModel(prov);
+            return ComputeCustomParamsSignature(GetAdvancedParams(prov), GetSavedUrl(prov), GetSavedModel(prov), language);
+        }
         return "";
     }
 
-    private bool HasCached(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings) =>
-        File.Exists(GetCacheFilePath(providerKey, fullVoiceId, plainText, act, readings));
+    private bool HasCached(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings, string language = "") =>
+        File.Exists(GetCacheFilePath(providerKey, fullVoiceId, plainText, act, readings, language));
 
-    private string GetCacheFilePath(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings)
+    private string GetCacheFilePath(string providerKey, string fullVoiceId, string plainText, CloudVoiceActing act, string readings, string language = "")
     {
-        string hex32 = ComputeCacheHash(fullVoiceId, plainText, act, readings, ActiveModelCacheTag(providerKey));
+        string hex32 = ComputeCacheHash(fullVoiceId, plainText, act, readings, ActiveModelCacheTag(providerKey, language));
         return Path.Combine(PersistentCacheDir, providerKey, $"{hex32}.wav");
     }
 

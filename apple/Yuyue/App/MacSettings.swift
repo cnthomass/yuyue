@@ -2406,6 +2406,7 @@ private struct StorageSettings: View {
                                         await StorageUsage.removeVoiceModelsAsync(in: dir)
                                         KokoroDownload.shared.refresh()
                                         NeuTtsDownload.shared.refresh()
+                                        PokkaDownload.shared.refresh()
                                         await measure()
                                     }
                                 }
@@ -2413,6 +2414,7 @@ private struct StorageSettings: View {
                             .disabled({
                                 if case .downloading = KokoroDownload.shared.phase { return true }
                                 if case .downloading = NeuTtsDownload.shared.phase { return true }
+                                if PokkaDownload.shared.isDownloadingAny { return true }
                                 return false
                             }())
                         }
@@ -2817,14 +2819,19 @@ nonisolated struct StorageUsage: Sendable {
         CohereListener.deleteDiarize(dir)
     }
 
-    /// Removes local TTS models (NeuTTS + Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
+    /// Removes local TTS models (Pokka + NeuTTS + Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
     nonisolated static func removeVoiceModels(in dir: URL) {
         Task {
             await KokoroEngine.shared.close()
             await NeuTtsEngineHost.shared.close()
+            await PokkaEngineHost.shared.close()
         }
         let modelsDir = Aligner.folder(dir)
         let targets = [
+            PokkaModel.folder(dir, tier: .mini),
+            modelsDir.appending(path: ".\(PokkaModel.miniFolderName).zip.part"),
+            PokkaModel.folder(dir, tier: .standard),
+            modelsDir.appending(path: ".\(PokkaModel.standardFolderName).zip.part"),
             NeuTtsModel.folder(dir),
             modelsDir.appending(path: ".\(NeuTtsModel.folderName).zip.part"),
             KokoroModel.folder(dir),

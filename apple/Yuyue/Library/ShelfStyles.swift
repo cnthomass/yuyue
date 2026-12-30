@@ -223,7 +223,7 @@ struct PhoneSpineShelfRow<Menu: View>: View {
         let m = SpineMetrics.of(book, scale: scale)
         let chosen = selected.contains(book.id)
         let shape = UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 2, bottomTrailingRadius: 2, topTrailingRadius: 5)
-        let note = (showProgress && book.progress > 0) ? book.percent : nil
+        let note = (showProgress && book.displayedProgress > 0) ? book.percent : nil
         return Button { tap(book) } label: {
             ZStack(alignment: .bottom) {
                 FinishedStrip(book: book, size: CGSize(width: m.width, height: m.height), note: note)

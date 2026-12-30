@@ -842,13 +842,17 @@ final class Sync {
         method = .none
         state = .idle
         needsReauth = false
+        lastSynced = nil
+        UserDefaults.standard.removeObject(forKey: Keys.last)
         targetRevision &+= 1
     }
 
     /// Clears cached remote file tags and write stamps when switching sync backend or folder.
     private func resetRemoteCache() {
         preparedTargetKey = nil
+        lastSynced = nil
         let d = UserDefaults.standard
+        d.removeObject(forKey: Keys.last)
         for key in ["sync.seen", "sync.written", "sync.leftOut.done",
                     "sync.companion.seen", "sync.companion.sent",
                     "sync.audio.seen", "sync.audio.sent"] {
@@ -916,10 +920,12 @@ final class Sync {
         }
         UserDefaults.standard.set(seen, forKey: "sync.seen")
         let version = try core.syncVersion() + "|" + names.sorted().joined(separator: ",")
-        if files[mine] == nil || UserDefaults.standard.string(forKey: "sync.written") != version {
+        if force || files[mine] == nil || UserDefaults.standard.string(forKey: "sync.written") != version {
+            try? core.recordDeviceSync(atMs: Int64(Date().timeIntervalSince1970 * 1000))
+            let writtenVersion = try core.syncVersion() + "|" + names.sorted().joined(separator: ",")
             let everything = try core.exportChangesExcept(version: "{}", leftOut: leftOut)
             try await folder.write(mine, Data(everything.utf8))
-            UserDefaults.standard.set(version, forKey: "sync.written")
+            UserDefaults.standard.set(writtenVersion, forKey: "sync.written")
         }
         UserDefaults.standard.set(names.sorted(), forKey: "sync.leftOut.done")
         return (applied, files)

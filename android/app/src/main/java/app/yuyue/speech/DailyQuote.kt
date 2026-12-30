@@ -67,9 +67,54 @@ object DailyQuote {
     var refreshing by mutableStateOf(false)
         private set
 
-    private fun norm(tag: String): String = if (tag.lowercase().startsWith("en")) "en" else "zh"
+    private val supportedQuoteLangs = setOf("zh", "en", "ja", "fr", "ko", "de", "es", "it", "pt", "ru")
 
-    private fun pool(lang: String): List<Entry> = if (lang == "en") builtinEn else builtinZh
+    private fun norm(tag: String): String = Player.canonicalLanguage(tag).takeIf { it in supportedQuoteLangs } ?: "zh"
+
+    private fun pool(lang: String): List<Entry> = when (lang) {
+        "ja" -> listOf(
+            Entry("朝の光が窓から静かに差し込みます。"),
+            Entry("静かな図書館でゆっくり本を読みます。"),
+            Entry("ページをめくる音が心地よく響きます。"),
+        )
+        "fr" -> listOf(
+            Entry("La lumière du matin entre doucement par la fenêtre."),
+            Entry("Je lis un livre au calme dans la bibliothèque."),
+            Entry("Chaque page tournée ouvre un nouvel horizon."),
+        )
+        "ko" -> listOf(
+            Entry("아침 햇살이 창문으로 조용히 스며듭니다."),
+            Entry("조용한 도서관에서 차분히 책을 읽습니다."),
+            Entry("책장을 넘길 때마다 새로운 이야기가 펼쳐집니다."),
+        )
+        "de" -> listOf(
+            Entry("Das Morgenlicht fällt still durch das Fenster."),
+            Entry("Ich lese in aller Ruhe ein Buch in der Bibliothek."),
+            Entry("Jede umgeblätterte Seite öffnet eine neue Welt."),
+        )
+        "es" -> listOf(
+            Entry("La luz de la mañana entra suavemente por la ventana."),
+            Entry("Leo un libro en calma dentro de la biblioteca."),
+            Entry("Cada página abre una nueva historia por descubrir."),
+        )
+        "it" -> listOf(
+            Entry("La luce del mattino entra silenziosa dalla finestra."),
+            Entry("Leggo un libro con calma nella biblioteca."),
+            Entry("Ogni pagina voltata apre un mondo nuovo."),
+        )
+        "pt" -> listOf(
+            Entry("A luz da manhã entra suavemente pela janela."),
+            Entry("Leio um livro com calma na biblioteca."),
+            Entry("Cada página virada revela uma nova história."),
+        )
+        "ru" -> listOf(
+            Entry("Утренний свет тихо льётся через окно."),
+            Entry("Я спокойно читаю книгу в библиотеке."),
+            Entry("Каждая страница открывает новую историю."),
+        )
+        "en" -> builtinEn
+        else -> builtinZh
+    }
 
     private fun builtinForToday(lang: String, offset: Int = 0): Entry {
         val list = pool(lang)

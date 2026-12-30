@@ -215,6 +215,9 @@ fn run_scenario(path: &Path) {
             "assert_progress" => {
                 let core = &cores[step["device"].as_str().unwrap()];
                 let book = &vars[step["book"].as_str().unwrap()];
+                if let Some(expected) = step["furthest_section"].as_u64() {
+                    assert_eq!(core.furthest_section(book.clone()).unwrap() as u64, expected);
+                }
                 let kind = step["kind"].as_str().unwrap();
                 let got = match kind {
                     "own" => core.progress(book.clone()).unwrap(),
@@ -453,6 +456,11 @@ fn run_scenario(path: &Path) {
                 if let Some(n) = step["min_notes"].as_u64() {
                     assert!(counts.notes as u64 >= n, "{ctx}: notes {} < {n}", counts.notes);
                 }
+            }
+            "assert_kokoro_clauses" => {
+                let core = &cores[step["device"].as_str().unwrap()];
+                let got = core.kokoro_clauses(step["text"].as_str().unwrap().into(), step["lang"].as_str().unwrap().into());
+                assert_eq!(serde_json::json!(got), step["expected_texts"], "{ctx}");
             }
             "assert_page_sentences" => {
                 let text = step["text"].as_str().unwrap().to_string();

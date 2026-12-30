@@ -62,6 +62,7 @@ import app.yuyue.speech.ClonedVoice
 import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.CloudVoice
 import app.yuyue.speech.Listener
+import app.yuyue.speech.PokkaModel
 import app.yuyue.speech.SystemVoice
 import app.yuyue.speech.Voices
 import app.yuyue.t
@@ -118,6 +119,7 @@ fun ClonedCardDetailPanel(
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var noticeMsg by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     var previewingStyle by remember { mutableStateOf<CardStyle?>(null) }
     var previewLoading by remember { mutableStateOf(false) }
@@ -247,6 +249,9 @@ fun ClonedCardDetailPanel(
     errorMsg?.let {
         YYNote(it, YY.c.danger)
     }
+    noticeMsg?.let {
+        YYNote(it, YY.c.ok)
+    }
 
     // Six acting tones
     YYLabel(t("加上语气"), t("可只录几档，没录的用平常语气"))
@@ -320,6 +325,24 @@ fun ClonedCardDetailPanel(
                         uncheckedTrackColor = YY.c.inset,
                         uncheckedBorderColor = YY.c.line,
                     ),
+                )
+            }
+        }
+        if (!PokkaModel.deviceUnsupported || ClonedVoices.hasLocalPokkaVoice(currentCard.id)) {
+            row {
+                PokkaLocalCloneRow(
+                    core = core,
+                    dataDir = dataDir,
+                    cardId = currentCard.id,
+                    onNotice = { msg ->
+                        noticeMsg = msg
+                        errorMsg = null
+                        tick++
+                    },
+                    onError = { msg ->
+                        errorMsg = msg
+                        noticeMsg = null
+                    },
                 )
             }
         }
@@ -652,5 +675,69 @@ private fun StyleClipRecorderPanel(
             )
         }
         errorMsg?.let { Text(it, fontSize = 11.sp, color = YY.c.danger) }
+    }
+}
+
+@Composable
+private fun PokkaLocalCloneRow(
+    core: YuyueCore,
+    dataDir: File,
+    cardId: String,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val _miniState = PokkaModel.miniState
+    val _stdState = PokkaModel.standardState
+    var compiling by remember { mutableStateOf(false) }
+    var ready by remember(cardId) { mutableStateOf(ClonedVoices.hasLocalPokkaVoice(cardId)) }
+    val modelReady = PokkaModel.activeTier(dataDir) != null
+
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(t("Pokka 本地离线朗读"), fontSize = 12.sp, color = YY.c.t1)
+            Text(
+                when {
+                    ready -> t("已生成 Pokka 本地音色，支持跨语种离线朗读")
+                    modelReady -> t("无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
+                    else -> t("需先在朗读配置中下载 Pokka 离线语音模型")
+                },
+                fontSize = 10.5.sp,
+                color = YY.c.t3,
+            )
+        }
+        if (compiling) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = YY.tint.accent)
+        } else {
+            YYButton(
+                if (ready) t("重新生成") else t("生成 Pokka 本地音色"),
+                kind = if (ready) ButtonKind.Raised else ButtonKind.Main,
+                size = ButtonSize.Small,
+                enabled = modelReady,
+            ) {
+                compiling = true
+                scope.launch {
+                    try {
+                        val activeMs = ClonedVoices.compilePokkaVoice(core, dataDir, cardId)
+                        ready = ClonedVoices.hasLocalPokkaVoice(cardId)
+                        val secs = "%.1f".format(activeMs.toDouble() / 1000.0)
+                        onNotice(t("Pokka 本地离线音色已就绪（有效语音 %@ 秒）", secs))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        onError(
+                            e.message?.takeIf { it.isNotBlank() }
+                                ?: t("生成 Pokka 本地音色失败，请确认 Pokka 模型已下载"),
+                        )
+                    } finally {
+                        compiling = false
+                    }
+                }
+            }
+        }
     }
 }

@@ -162,6 +162,46 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var modelName: String { "tts.\(rawValue).model" }
         var enabledName: String { "tts.\(rawValue).enabled" }
         var dismissedName: String { "tts.\(rawValue).dismissed" }
+        var responseFormatName: String { "tts.\(rawValue).responseFormat" }
+        var languageModeName: String { "tts.\(rawValue).languageMode" }
+        var customLanguageName: String { "tts.\(rawValue).customLanguage" }
+        var defaultInstructionsName: String { "tts.\(rawValue).instructions" }
+        var extraBodyName: String { "tts.\(rawValue).extraBody" }
+        var customHeadersName: String { "tts.\(rawValue).customHeaders" }
+
+        var localAdvancedParams: CloudVoice.LocalAdvancedParams {
+            let d = UserDefaults.standard
+            return CloudVoice.LocalAdvancedParams(
+                responseFormat: CloudVoice.LocalAdvancedParams.ResponseFormat(rawValue: d.string(forKey: responseFormatName) ?? "") ?? .auto,
+                languageMode: CloudVoice.LocalAdvancedParams.LanguageMode(rawValue: d.string(forKey: languageModeName) ?? "") ?? .off,
+                customLanguage: d.string(forKey: customLanguageName) ?? "",
+                defaultInstructions: d.string(forKey: defaultInstructionsName) ?? "",
+                extraBodyJSON: d.string(forKey: extraBodyName) ?? "",
+                customHeadersJSON: d.string(forKey: customHeadersName) ?? ""
+            )
+        }
+
+        func saveLocalAdvancedParams(_ params: CloudVoice.LocalAdvancedParams) {
+            let d = UserDefaults.standard
+            func writeOrRemove(_ value: String, key: String) {
+                let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if t.isEmpty { d.removeObject(forKey: key) } else { d.set(t, forKey: key) }
+            }
+            if params.responseFormat == .auto {
+                d.removeObject(forKey: responseFormatName)
+            } else {
+                d.set(params.responseFormat.rawValue, forKey: responseFormatName)
+            }
+            if params.languageMode == .off {
+                d.removeObject(forKey: languageModeName)
+            } else {
+                d.set(params.languageMode.rawValue, forKey: languageModeName)
+            }
+            writeOrRemove(params.customLanguage, key: customLanguageName)
+            writeOrRemove(params.defaultInstructions, key: defaultInstructionsName)
+            writeOrRemove(params.extraBodyJSON, key: extraBodyName)
+            writeOrRemove(params.customHeadersJSON, key: customHeadersName)
+        }
 
         var defaultURL: String {
             #if os(macOS)
@@ -576,7 +616,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     @concurrent func render(_ text: String, language: String, acting: VoiceActing?) async throws -> Speech? {
         guard text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { return nil }
         let acted = Acting.from(acting)
-        let cacheKey = acted == nil ? text : text + "\u{2}" + (acted?.key ?? "")
+        let langSuffix = (provider.isLocal && provider.localAdvancedParams.languageMode == .auto) ? "\u{2}lang=\(language)" : ""
+        let cacheKey = (acted == nil ? text : text + "\u{2}" + (acted?.key ?? "")) + langSuffix
         return try await renderCoalesced(text: text, cacheKey: cacheKey, language: language, parts: nil, acting: acted)
     }
 
@@ -642,8 +683,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         if provider == .fish {
             return Self.resolveFishTtsModel(for: provider)
         }
-        if provider.isLocal, Self.isFishTtsEndpoint(provider.savedURL) {
-            return Self.resolveFishTtsModel(for: provider)
+        if provider.isLocal {
+            let base = Self.isFishTtsEndpoint(provider.savedURL)
+                ? Self.resolveFishTtsModel(for: provider)
+                : provider.savedModel
+            let sig = provider.localAdvancedParams.cacheSignature
+            return sig.isEmpty ? base : "\(base)|\(sig)"
         }
         return ""
     }
@@ -1157,6 +1202,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                     acting: acting
                 )
             }
+            let params = provider.localAdvancedParams
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.timeoutInterval = 90
@@ -1164,14 +1210,41 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             if let key = provider.key, !key.isEmpty {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
+            if let headers = Self.parseJSONObject(params.customHeadersJSON) {
+                for (k, v) in headers {
+                    let hk = k.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !hk.isEmpty else { continue }
+                    request.setValue("\(v)", forHTTPHeaderField: hk)
+                }
+            }
+            let format = params.responseFormat == .auto ? "wav" : params.responseFormat.rawValue
             var body: [String: Any] = [
                 "model": provider.savedModel,
                 "voice": voiceID,
                 "input": text,
-                "response_format": "wav",
+                "response_format": format,
             ]
-            if let inst = acting?.instruction, !inst.isEmpty {
-                body["instructions"] = inst
+            switch params.languageMode {
+            case .off:
+                break
+            case .auto:
+                let tag = language.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tag.isEmpty { body["language"] = tag }
+            case .custom:
+                let tag = params.customLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tag.isEmpty { body["language"] = tag }
+            }
+            let mergedInstructions = [
+                params.defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
+                acting?.instruction.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            ].filter { !$0.isEmpty }.joined(separator: "; ")
+            if !mergedInstructions.isEmpty {
+                body["instructions"] = mergedInstructions
+            }
+            if let extra = Self.parseJSONObject(params.extraBodyJSON) {
+                for (k, v) in extra where k != "input" {
+                    body[k] = v
+                }
             }
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let data: Data
@@ -1183,7 +1256,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             }
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
-            return (data, Self.sniffExt(data, fallback: "wav"))
+            return (data, Self.sniffExt(data, fallback: format))
         }
     }
 
@@ -1664,6 +1737,111 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             out.append(row)
         }
         return out
+    }
+
+    nonisolated struct CustomVoiceEntry: Identifiable, Equatable, Sendable {
+        let id: String
+        let name: String
+        let lang: String
+    }
+
+    nonisolated struct LocalAdvancedParams: Equatable, Sendable {
+        enum ResponseFormat: String, CaseIterable, Sendable {
+            case auto, mp3, wav, opus, aac
+
+            var title: String {
+                switch self {
+                case .auto: String(localized: "自动")
+                case .mp3: "MP3"
+                case .wav: "WAV"
+                case .opus: "Opus"
+                case .aac: "AAC"
+                }
+            }
+        }
+
+        enum LanguageMode: String, CaseIterable, Sendable {
+            case off, auto, custom
+
+            var title: String {
+                switch self {
+                case .off: String(localized: "不发送")
+                case .auto: String(localized: "跟随当前书籍")
+                case .custom: String(localized: "自定义")
+                }
+            }
+        }
+
+        var responseFormat: ResponseFormat = .auto
+        var languageMode: LanguageMode = .off
+        var customLanguage: String = ""
+        var defaultInstructions: String = ""
+        var extraBodyJSON: String = ""
+        var customHeadersJSON: String = ""
+
+        var isDefault: Bool {
+            responseFormat == .auto
+                && languageMode == .off
+                && customLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && customHeadersJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        /// Deterministic SHA-256 fingerprint (never process-local Swift `hashValue`) for audio cache invalidation.
+        var cacheSignature: String {
+            guard !isDefault else { return "" }
+            let raw = [
+                responseFormat.rawValue,
+                languageMode.rawValue,
+                customLanguage.trimmingCharacters(in: .whitespacesAndNewlines),
+                defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
+                extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines),
+                customHeadersJSON.trimmingCharacters(in: .whitespacesAndNewlines),
+            ].joined(separator: "\u{1F}")
+            return SHA256.hash(data: Data(raw.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
+    static func parseJSONObject(_ raw: String) -> [String: Any]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [:] }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return obj
+    }
+
+    static func customVoices(for provider: Provider) -> [CustomVoiceEntry] {
+        let rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        return rows.compactMap { row in
+            guard row.count >= 2, !row[0].isEmpty else { return nil }
+            let lang = row.count > 2 ? row[2].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            return CustomVoiceEntry(id: row[0], name: row[1], lang: lang)
+        }
+    }
+
+    static func saveCustomVoice(for provider: Provider, id: String, name: String, lang: String) {
+        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty ? cleanID : trimmedName
+        let cleanLang = lang.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        rows.removeAll { $0.first == cleanID }
+        rows.insert([cleanID, displayName, cleanLang, "", ""], at: 0)
+        UserDefaults.standard.set(rows, forKey: provider.customVoicesName)
+    }
+
+    static func removeCustomVoice(for provider: Provider, id: String) {
+        var rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        rows.removeAll { $0.first == id }
+        if rows.isEmpty {
+            UserDefaults.standard.removeObject(forKey: provider.customVoicesName)
+        } else {
+            UserDefaults.standard.set(rows, forKey: provider.customVoicesName)
+        }
     }
 
     static func customFishVoices(for provider: Provider) -> [CustomFishVoice] {
@@ -2399,13 +2577,20 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 if isFishProvider(p) {
                     return fishVoicesForProvider(p)
                 }
-                let probed = LocalVoiceProbe.shared.discoveredVoices(for: p)
-                if !probed.isEmpty {
-                    return probed.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
+                let custom = customVoices(for: p).map {
+                    CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang.isEmpty ? nil : $0.lang)
                 }
-                let saved = savedTuples(for: p)
-                if !saved.isEmpty { return saved }
-                return defaultLocalVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
+                let probed = LocalVoiceProbe.shared.discoveredVoices(for: p)
+                let base: [CloudVoice] = {
+                    if !probed.isEmpty {
+                        return probed.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
+                    }
+                    let saved = savedTuples(for: p)
+                    if !saved.isEmpty { return saved }
+                    return defaultLocalVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
+                }()
+                var seen = Set<String>()
+                return (custom + base).filter { seen.insert($0.voiceID).inserted }
             }
         }
     }

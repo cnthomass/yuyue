@@ -96,8 +96,11 @@ extension ReadingStatus {
 extension BookSummary {
     var author: String? { authors.first }
 
+    /// Monotonic high-water mark so revisiting earlier pages doesn't wipe visible shelf/record progress.
+    var displayedProgress: Double { max(progress, furthestProgress) }
+
     /// "42%", just started still reads as started.
-    var percent: String { "\(max(1, Int((progress * 100).rounded())))%" }
+    var percent: String { "\(max(1, Int((displayedProgress * 100).rounded())))%" }
 
     /// The line under a cover: how far, or where it stands.
     var shelfNote: String {
@@ -106,7 +109,7 @@ extension BookSummary {
         return switch status {
         case .finished: String(localized: "读完")
         case .want: String(localized: "想读")
-        case .reading: progress > 0 ? percent : String(localized: "刚开始")
+        case .reading: displayedProgress > 0 ? percent : String(localized: "刚开始")
         case .paused: String(localized: "搁置")
         case .dropped: String(localized: "弃读")
         }
@@ -118,9 +121,9 @@ extension BookSummary {
         let audio = format == .audio
         switch status {
         case .finished: return audio ? String(localized: "已听完") : String(localized: "已读完")
-        case .want where progress == 0: return audio ? String(localized: "未开始") : String(localized: "未开始")
+        case .want where displayedProgress == 0: return audio ? String(localized: "未开始") : String(localized: "未开始")
         default:
-            let minutes = max(1, Int((Double(audio ? listenMinutes : readMinutes) * (1 - progress)).rounded()))
+            let minutes = max(1, Int((Double(audio ? listenMinutes : readMinutes) * (1 - displayedProgress)).rounded()))
             let h = minutes / 60, m = minutes % 60
             if h == 0 { return String(localized: "还剩 \(m) 分") }
             return m == 0 ? String(localized: "还剩 \(h) 小时") : String(localized: "还剩 \(h) 小时 \(m) 分")
@@ -311,11 +314,11 @@ extension Library {
     func shelfNote(_ book: BookSummary) -> String {
         if book.available, book.format == .audio {
             if book.status == .finished { return String(localized: "有声 · 听完") }
-            return String(localized: "有声 · ") + (book.progress > 0 ? book.percent : Audiobook.length(Double(book.listenMinutes) * 60).replacing(Self.trailingMinutesRegex, with: ""))
+            return String(localized: "有声 · ") + (book.displayedProgress > 0 ? book.percent : Audiobook.length(Double(book.listenMinutes) * 60).replacing(Self.trailingMinutesRegex, with: ""))
         }
         guard book.available, let a = audiobooks.audiobook(for: book.id) else { return book.shelfNote }
         if book.status == .finished { return String(localized: "有声 · 听完") }
-        return String(localized: "有声 · ") + (book.progress > 0 ? book.percent : Audiobook.length(a.total).replacing(Self.trailingMinutesRegex, with: ""))
+        return String(localized: "有声 · ") + (book.displayedProgress > 0 ? book.percent : Audiobook.length(a.total).replacing(Self.trailingMinutesRegex, with: ""))
     }
 }
 

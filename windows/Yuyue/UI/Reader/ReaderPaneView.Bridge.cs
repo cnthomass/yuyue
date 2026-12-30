@@ -159,6 +159,7 @@ public sealed partial class ReaderPaneView
         _pendingContinuousCarry = continuousCarry;
         _preloadedContinuousCarryApplied = false;
         _currentSection = section;
+        if (section > _furthestSection) _furthestSection = section;
         _autoTurnTargetPage = null;
         _livePageTracker.Reset();
         _currentSentences = [];

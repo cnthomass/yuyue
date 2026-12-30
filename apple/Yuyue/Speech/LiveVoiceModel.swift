@@ -35,6 +35,7 @@ nonisolated enum LiveVoiceModel {
             await Self.registerAsync(core, dataDir)
             KokoroDownload.shared.refresh()
             NeuTtsDownload.shared.refresh()
+            PokkaDownload.shared.refresh()
         }
     }
 

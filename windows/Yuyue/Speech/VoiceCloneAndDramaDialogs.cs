@@ -457,6 +457,16 @@ public static class VoiceCloneAndDramaDialogs
 
                 savedCard = await Task.Run(() => library.Core.CardSave(null, draft, stageDir));
 
+                if (library.Pokka.IsReadyToSpeak)
+                {
+                    try
+                    {
+                        await PokkaEngineHost.Instance.CompileClonedVoiceAsync(
+                            library.Pokka, library.DataDir, savedCard.Id, capturedSamples24k, 24_000);
+                    }
+                    catch { }
+                }
+
                 if (syncElevenLabs && library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs))
                 {
                     string? elId = await UploadElevenLabsCloneAsync(library, cleanName, wavFile);
@@ -1044,7 +1054,9 @@ public static class VoiceCloneAndDramaDialogs
                     Padding = new Thickness(11, 8, 11, 8),
                     Child = new TextBlock
                     {
-                        Text = L10n.T("参考声音卡已保存在本机，连接云端克隆服务（如 ElevenLabs）后即可朗读任意正文。"),
+                        Text = L10n.T(library.Pokka.IsReadyToSpeak
+                            ? "参考声音卡已保存在本机，保存时会自动生成 Pokka 本地离线音色，无需联网即可朗读。"
+                            : "参考声音卡已保存在本机，下载 Pokka 离线语音或连接云端克隆服务（如 ElevenLabs）后即可朗读任意正文。"),
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T2),
                         TextWrapping = TextWrapping.Wrap,
@@ -1148,13 +1160,10 @@ public static class VoiceCloneAndDramaDialogs
 
                 cardsCol.Children.Add(MakeChoiceCard("headphones", "全书（旁白）", "设为当前语种默认朗读旁白声音", highlight: string.IsNullOrEmpty(forRoleName), () =>
                 {
-                    string targetLang = !string.IsNullOrEmpty(forBookId) &&
-                                        bookLang.StartsWith(lang == "en" ? "en" : "zh", StringComparison.OrdinalIgnoreCase)
+                    string targetLang = !string.IsNullOrEmpty(forBookId) && !string.IsNullOrWhiteSpace(bookLang)
                         ? bookLang
                         : (lang == "en" ? "en" : "zh-Hans");
                     library.Prefs.SetVoiceForLanguage(targetLang, savedCard.Id);
-                    if (lang == "en") library.Prefs.VoiceIdEn = savedCard.Id;
-                    else library.Prefs.VoiceId = savedCard.Id;
                     library.SavePrefs();
                     App.CurrentApp.BroadcastVoiceChanged();
                     dlgRef?.Hide();
@@ -1308,10 +1317,14 @@ public static class VoiceCloneAndDramaDialogs
         var outer = new StackPanel { Spacing = 12, Padding = new Thickness(18, 16, 18, 16) };
         ContentDialog? dlgRef = null;
         bool deleted = false;
+        bool dialogOpen = false;
         CardStyle? pendingRecordStyle = null;
         bool pendingRename = false;
         bool pendingRerecordBase = false;
         bool pendingDeleteConfirm = false;
+        bool compilingPokka = false;
+        string? pokkaStatusNote = null;
+        bool pokkaStatusIsError = false;
 
         void Rebuild()
         {
@@ -1393,8 +1406,91 @@ public static class VoiceCloneAndDramaDialogs
                 Child = stylesStack,
             });
 
-            // 2. Sync & ElevenLabs toggles
+            // 2. Pokka local offline cloning, Sync & ElevenLabs toggles
             var optsStack = new StackPanel { Spacing = 0 };
+
+            bool pokkaModelReady = library.Pokka.IsReadyToSpeak;
+            bool hasLocalPokka = PokkaEngineHost.HasLocalPokkaVoice(library.DataDir, card.Id);
+            var pokkaRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(4, 7, 4, 7) };
+            pokkaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pokkaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var pokkaMeta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            pokkaMeta.Children.Add(new TextBlock
+            {
+                Text = L10n.T("Pokka 本地离线朗读"),
+                FontSize = 12.5,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+            string pokkaSub = !string.IsNullOrWhiteSpace(pokkaStatusNote)
+                ? pokkaStatusNote!
+                : hasLocalPokka && pokkaModelReady
+                    ? L10n.T("已就绪，断网可直接使用此声音朗读")
+                    : hasLocalPokka
+                        ? L10n.T("已生成本地音色，请在「设置 · 朗读」下载 Pokka 模型后使用")
+                        : pokkaModelReady
+                            ? L10n.T("无需逐字稿，基于参考录音生成本地离线音色")
+                            : L10n.T("请先在「设置 · 朗读」中下载 Pokka 离线语音模型");
+            pokkaMeta.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = pokkaSub,
+                FontSize = 10.5,
+                Foreground = ThemeHelper.Brush(pokkaStatusIsError ? p.Danger : (hasLocalPokka && pokkaModelReady ? tint.Accent : p.T3)),
+                TextWrapping = TextWrapping.Wrap,
+            }));
+            pokkaRow.Children.Add(pokkaMeta);
+
+            string cardIdCap = card.Id;
+            var pokkaCompileBtn = YYChrome.MakeDialogButton(
+                compilingPokka ? "生成中…" : (hasLocalPokka ? "重新生成" : "生成 Pokka 本地音色"),
+                async () =>
+                {
+                    if (compilingPokka) return;
+                    compilingPokka = true;
+                    pokkaStatusNote = null;
+                    pokkaStatusIsError = false;
+                    Rebuild();
+                    try
+                    {
+                        string? neutralPath = library.Core.CardClipPath(null, cardIdCap, CardStyle.Neutral);
+                        if (string.IsNullOrEmpty(neutralPath) || !File.Exists(neutralPath))
+                            neutralPath = System.IO.Path.Combine(library.DataDir, "clones", cardIdCap, "neutral.wav");
+                        if (!File.Exists(neutralPath))
+                            throw new UserFacingException("找不到该声音卡的参考录音文件，请重新录制");
+                        float[] samples = await Task.Run(() => library.Core.CardDecodeClip(neutralPath, 24_000));
+                        uint activeMs = await PokkaEngineHost.Instance.CompileClonedVoiceAsync(
+                            library.Pokka, library.DataDir, cardIdCap, samples, 24_000);
+                        pokkaStatusIsError = false;
+                        pokkaStatusNote = L10n.Tr(
+                            $"已生成本地音色（有效人声 {activeMs / 1000.0:0.0} 秒）",
+                            $"Local voice ready ({activeMs / 1000.0:0.0}s active speech)");
+                        App.CurrentApp.BroadcastVoiceChanged();
+                        onChanged?.Invoke();
+                    }
+                    catch (Exception ex)
+                    {
+                        pokkaStatusIsError = true;
+                        pokkaStatusNote = UserErrorFormatter.Format(ex, "生成 Pokka 本地音色失败，请重试");
+                    }
+                    finally
+                    {
+                        compilingPokka = false;
+                        if (dialogOpen) Rebuild();
+                    }
+                },
+                dark,
+                useTint,
+                kind: hasLocalPokka ? "secondary" : "warm",
+                height: 26,
+                horizontalPadding: 11);
+            pokkaCompileBtn.IsEnabled = !compilingPokka && pokkaModelReady;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(pokkaCompileBtn, "yy.clone.pokka.compile");
+            Grid.SetColumn(pokkaCompileBtn, 1);
+            pokkaRow.Children.Add(pokkaCompileBtn);
+            optsStack.Children.Add(pokkaRow);
+
+            optsStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
+
             var syncRow = new Grid { Padding = new Thickness(4, 6, 4, 6) };
             syncRow.Children.Add(new TextBlock { Text = L10n.T("跨设备跟着同步"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
             var syncSw = new ToggleSwitch { IsOn = card.Sync, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 0, OnContent = "", OffContent = "" };
@@ -1509,7 +1605,9 @@ public static class VoiceCloneAndDramaDialogs
 
             var scroll = new ScrollViewer { MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = outer };
             dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 380, scroll, maxHeight: 620, tint: useTint);
+            dialogOpen = true;
             await dlgRef.ShowSafeAsync(useTint);
+            dialogOpen = false;
             scroll.Content = null;
             StopClonePreview();
             AudioPlayer.StopActivePreview();
@@ -1954,8 +2052,7 @@ public static class VoiceCloneAndDramaDialogs
         catch { }
         library.Prefs.ClonedElevenLabsVoiceIds.Remove(cardId);
         library.Prefs.ClonedUseElevenLabs.Remove(cardId);
-        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceId) == cardId) library.Prefs.VoiceId = "";
-        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceIdEn) == cardId) library.Prefs.VoiceIdEn = "";
+        library.Prefs.ClearVoicesMatching(v => CastScriptWorker.NormalizeVoiceId(v) == cardId);
         library.SavePrefs();
         App.CurrentApp.BroadcastVoiceChanged();
     }

@@ -1,0 +1,21 @@
+{
+  "id": "12-kokoro",
+  "description": "Kokoro keeps short Mandarin dialogue together and breaks longer narration at a natural pause.",
+  "steps": [
+    { "op": "open", "device": "a", "name": "Kokoro", "platform": "test" },
+    {
+      "op": "assert_kokoro_clauses",
+      "device": "a",
+      "lang": "zh",
+      "text": "雨停了，窗外的树叶上还挂着水珠。",
+      "expected_texts": ["雨停了，窗外的树叶上还挂着水珠。"]
+    },
+    {
+      "op": "assert_kokoro_clauses",
+      "device": "a",
+      "lang": "zh",
+      "text": "我们沿着河边那条铺满落叶的小路慢慢往前走，远处山脚下的灯光一点一点亮了起来。",
+      "expected_texts": ["我们沿着河边那条铺满落叶的小路慢慢往前走，", "远处山脚下的灯光一点一点亮了起来。"]
+    }
+  ]
+}

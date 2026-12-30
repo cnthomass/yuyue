@@ -143,6 +143,7 @@ public sealed class DevicePrefs
     public double SpeechRate { get; set; } = 1.0;
     public string AsrEngine { get; set; } = "cohere"; // legacy JSON field kept for prefs compatibility
     public string AsrModelTier { get; set; } = "nano"; // nano | full
+    public string PokkaModelTier { get; set; } = "mini"; // mini | standard
     public bool AsrCleanMode { get; set; } = true;
     public bool AsrDiarizeEnabled { get; set; } = true;
     public HashSet<string> BookListenCustomVolumeBooks { get; set; } = new();
@@ -166,6 +167,7 @@ public sealed class DevicePrefs
     public Dictionary<string, string> CloudVoiceBaseUrls { get; set; } = new();
     public Dictionary<string, string> CloudVoiceModels { get; set; } = new();
     public Dictionary<string, string> CloudVoiceCustomNames { get; set; } = new();
+    public Dictionary<string, CustomTtsAdvancedParams> CloudVoiceAdvancedParams { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> CloudVoiceEnabled { get; set; } = new();
     public HashSet<string> CloudVoiceDismissed { get; set; } = new();
     public bool AiTierRoutingEnabled { get; set; } = true;
@@ -198,19 +200,73 @@ public sealed class DevicePrefs
     public Dictionary<string, string> SyncAudioSeenTags { get; set; } = new();
     public Dictionary<string, string> SyncAudioSentStamps { get; set; } = new();
 
+    public Dictionary<string, string> VoiceIdsByLanguage { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> ExtraVoiceLanguages { get; set; } = [];
+    public string VoiceIdJa { get; set; } = "";
+    public string VoiceIdFr { get; set; } = "";
+
+    internal static string VoiceLanguage(string? language)
+    {
+        string raw = (language ?? "").Trim().Replace('_', '-');
+        if (string.IsNullOrEmpty(raw)) return "zh";
+        string primary = raw.Split('-')[0].ToLowerInvariant();
+        if (string.IsNullOrEmpty(primary) || primary is "und" or "mul" or "zxx")
+            return "zh";
+        if (primary is "cmn" or "yue" or "wuu" or "nan" or "hak" or "zh")
+            return "zh";
+        return primary;
+    }
+
     public string GetVoiceForLanguage(string? language)
     {
-        if (!string.IsNullOrWhiteSpace(language) && language.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-            return !string.IsNullOrWhiteSpace(VoiceIdEn) ? VoiceIdEn : VoiceId;
-        return VoiceId;
+        string key = VoiceLanguage(language);
+        if (VoiceIdsByLanguage is not null
+            && VoiceIdsByLanguage.TryGetValue(key, out string? mapped)
+            && !string.IsNullOrWhiteSpace(mapped))
+        {
+            return mapped;
+        }
+        return key switch
+        {
+            "zh" => VoiceId,
+            "en" => VoiceIdEn,
+            "ja" => VoiceIdJa,
+            "fr" => VoiceIdFr,
+            _ => "",
+        };
     }
 
     public void SetVoiceForLanguage(string? language, string voiceId)
     {
-        if (!string.IsNullOrWhiteSpace(language) && language.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-            VoiceIdEn = voiceId;
+        string key = VoiceLanguage(language);
+        string clean = voiceId ?? "";
+        VoiceIdsByLanguage ??= new(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(clean))
+            VoiceIdsByLanguage.Remove(key);
         else
-            VoiceId = voiceId;
+            VoiceIdsByLanguage[key] = clean;
+
+        switch (key)
+        {
+            case "zh": VoiceId = clean; break;
+            case "en": VoiceIdEn = clean; break;
+            case "ja": VoiceIdJa = clean; break;
+            case "fr": VoiceIdFr = clean; break;
+        }
+    }
+
+    public void ClearVoicesMatching(Func<string, bool> predicate)
+    {
+        if (predicate(VoiceId)) VoiceId = "";
+        if (predicate(VoiceIdEn)) VoiceIdEn = "";
+        if (predicate(VoiceIdJa)) VoiceIdJa = "";
+        if (predicate(VoiceIdFr)) VoiceIdFr = "";
+        if (VoiceIdsByLanguage is null || VoiceIdsByLanguage.Count == 0) return;
+        foreach (string k in VoiceIdsByLanguage.Keys.ToArray())
+        {
+            if (VoiceIdsByLanguage.TryGetValue(k, out string? v) && predicate(v ?? ""))
+                VoiceIdsByLanguage.Remove(k);
+        }
     }
 
     // 笔记导出目标偏好（Obsidian / Notion / flomo / 新枝）
@@ -355,6 +411,16 @@ public sealed class DevicePrefs
 }
 
 public sealed record SavedTabEntry(string BookId, string Kind, string? SplitBookId = null);
+
+public sealed class CustomTtsAdvancedParams
+{
+    public string ResponseFormat { get; set; } = "auto"; // auto | mp3 | wav | opus | aac
+    public string LanguageParamMode { get; set; } = "off"; // off | auto | custom
+    public string CustomLanguageTag { get; set; } = "";
+    public string DefaultInstructions { get; set; } = "";
+    public string ExtraBodyJson { get; set; } = "";
+    public string CustomHeadersJson { get; set; } = "";
+}
 
 public sealed class CompanionPromptItem
 {
@@ -628,6 +694,7 @@ public sealed class LibraryService : IDisposable
     public CompanionUsageLedger Usage { get; }
     public CompanionClient Companion { get; }
     public BuiltInEcdict Ecdict { get; }
+    public PokkaVoiceModel Pokka { get; }
     public NeuTtsVoiceModel NeuTts { get; }
     public KokoroVoiceModel Kokoro { get; }
     public LiveVoiceModel LiveVoice { get; }
@@ -687,6 +754,19 @@ public sealed class LibraryService : IDisposable
         Analytics = new AirTrafficClient(Prefs, SavePrefs);
         Usage = new CompanionUsageLedger(DataDir, () => Prefs.AiDailyLlmTokenCap, () => Prefs.AiDailyTtsCharCap);
         Ecdict = new BuiltInEcdict();
+        Pokka = new PokkaVoiceModel(
+            DataDir,
+            getPreferredTier: () => PokkaVoiceModel.ParseTier(Prefs.PokkaModelTier),
+            setPreferredTier: tier =>
+            {
+                Prefs.PokkaModelTier = PokkaVoiceModel.TierKey(tier);
+                SavePrefs();
+            },
+            applyPendingVoice: (langKey, vid) =>
+            {
+                Prefs.SetVoiceForLanguage(langKey, vid);
+                SavePrefs();
+            });
         NeuTts = new NeuTtsVoiceModel(DataDir, (langKey, vid) =>
         {
             Prefs.SetVoiceForLanguage(langKey, vid);
@@ -1229,6 +1309,8 @@ public sealed class LibraryService : IDisposable
             _prefsDebounceTimer = null;
         }
         try { Analytics.Dispose(); } catch { }
+        Pokka.CancelDownload();
+        PokkaEngineHost.Instance.CloseSession();
         NeuTts.CancelDownload();
         NeuTtsEngineHost.Instance.CloseSession();
         Kokoro.CancelDownload();

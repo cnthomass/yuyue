@@ -154,14 +154,14 @@ int yy_ort_kokoro_synth(YYOrtKokoro *h,
     const OrtApi *api = h->api;
     int rc = -1;
 
-    int64_t inner_len = n_tokens < 509 ? n_tokens : 509;
+    int64_t inner_len = n_tokens < 510 ? n_tokens : 510;
     int64_t padded_len = inner_len + 2;
     int64_t *padded = (int64_t *)calloc((size_t)padded_len, sizeof(int64_t));
     if (!padded) return -1;
     memcpy(padded + 1, tokens, (size_t)inner_len * sizeof(int64_t));
 
     float style[256];
-    size_t elem_off = ((size_t)sid * 510UL + (size_t)inner_len) * 256UL;
+    size_t elem_off = ((size_t)sid * 510UL + (size_t)inner_len - 1) * 256UL;
     if (h->voices_mmap && (elem_off + 256UL) * sizeof(float) <= h->voices_mmap_len) {
         memcpy(style, h->voices_mmap + elem_off, sizeof(style));
     } else {

@@ -154,12 +154,20 @@ public sealed class SyncService
             _ => "同步文件夹",
         };
         if (LastSynced is null) return $"{place} · 待同步";
-        var delta = DateTimeOffset.Now - LastSynced.Value;
-        string ago = delta.TotalMinutes < 1 ? "刚刚同步"
-            : delta.TotalHours < 1 ? $"{(int)delta.TotalMinutes} 分钟前同步"
-            : delta.TotalDays < 1 ? $"今天 {LastSynced.Value.LocalDateTime:HH:mm} 同步"
-            : $"{LastSynced.Value.LocalDateTime:M/d HH:mm} 同步";
-        return $"{place} · {ago}";
+        return $"{place} · {FormatRelativeSyncTime(LastSynced.Value)}";
+    }
+
+    public static string FormatRelativeSyncTime(long unixMs) =>
+        FormatRelativeSyncTime(DateTimeOffset.FromUnixTimeMilliseconds(unixMs));
+
+    public static string FormatRelativeSyncTime(DateTimeOffset syncedAt)
+    {
+        var delta = DateTimeOffset.Now - syncedAt;
+        if (delta.TotalMinutes < 1) return "刚刚同步";
+        if (delta.TotalHours < 1) return $"{(int)delta.TotalMinutes} 分钟前同步";
+        var local = syncedAt.LocalDateTime;
+        if (local.Date == DateTime.Today) return $"今天 {local:HH:mm} 同步";
+        return $"{local:M/d HH:mm} 同步";
     }
 
     internal static bool ShouldRunForegroundSync(
@@ -267,6 +275,8 @@ public sealed class SyncService
             _library.Prefs.OneDriveEmail = "";
         }
         _preparedTargetKey = null;
+        LastSynced = null;
+        _library.Prefs.LastSyncedUnixMs = null;
         _library.Prefs.SyncMethod = "none";
         _library.SavePrefs();
         State = SyncStateKind.Idle;
@@ -698,14 +708,15 @@ public sealed class SyncService
                         _library.Prefs.SyncSeenTags[name] = tag;
                     }
 
-                    // 2. Write our own op log when our version changed
+                    // 2. Write our own op log when our version changed or sync was explicitly forced
                     ct.ThrowIfCancellationRequested();
                     string versionKey = _library.Core.SyncVersion() + "|" + string.Join(",", curLeftOutNames);
-                    if (!remoteFiles.ContainsKey(myFile) || _library.Prefs.SyncWrittenVersion != versionKey)
+                    if (runForce || !remoteFiles.ContainsKey(myFile) || _library.Prefs.SyncWrittenVersion != versionKey)
                     {
+                        try { _library.Core.RecordDeviceSync(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); } catch { }
                         string payload = _library.Core.ExportChangesExcept("{}", leftOut);
                         await folder.WriteAsync(myFile, Encoding.UTF8.GetBytes(payload)).ConfigureAwait(false);
-                        _library.Prefs.SyncWrittenVersion = versionKey;
+                        _library.Prefs.SyncWrittenVersion = _library.Core.SyncVersion() + "|" + string.Join(",", curLeftOutNames);
                     }
                     _library.Prefs.SyncPreviousLeftOut = curLeftOutNames;
 

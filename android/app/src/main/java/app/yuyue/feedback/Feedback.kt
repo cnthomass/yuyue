@@ -106,8 +106,8 @@ import kotlinx.coroutines.delay
  * 反馈: single-channel AirFeedback submission.
  *
  * The user's message, optional screenshots (EXIF-stripped JPEG), and optional device info are
- * posted privately to the AirFeedback ingest endpoint. Nothing is published publicly and no email
- * address is collected. Drafts stay local until sent or explicitly cleared.
+ * posted to the AirFeedback ingest endpoint. No email address is collected; feedback and
+ * screenshots are published on GitHub. Drafts stay local until sent or explicitly cleared.
  */
 object Feedback {
     const val ENDPOINT = "https://apps.air.build/v1/ingest/feedback"
@@ -987,11 +987,12 @@ fun FeedbackPage(close: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(YY.s(8)),
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(YY.s(5)),
             ) {
-                Icon(Icons.lockFill, null, tint = YY.c.ok, modifier = Modifier.size(YY.s(11)))
-                Text(t("仅发给开发者，不会公开 · 匿名提交不提供回复"), style = YY.font(10f), color = YY.c.t3)
+                Icon(Icons.info, null, tint = YY.c.t3, modifier = Modifier.padding(top = 2.dp).size(YY.s(11.5f)))
+                Text(t("反馈和截图会公开到 GitHub · 匿名提交不提供回复"), style = YY.font(10f), color = YY.c.t3)
             }
             YYButton(
                 title = if (sending) t("正在发送…") else t("发送给开发者"),
@@ -1185,11 +1186,11 @@ private fun Thanks(
             modifier = Modifier.padding(top = YY.s(14)),
         )
         Text(
-            t("这条反馈仅开发者可见，不会公开。"),
+            t("这条反馈和截图会公开到 GitHub。"),
             style = YY.font(11.5f),
             color = YY.c.t2,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = YY.s(6)).widthIn(max = YY.s(280)),
+            modifier = Modifier.padding(top = YY.s(6)).widthIn(max = YY.s(300)),
         )
 
         Column(

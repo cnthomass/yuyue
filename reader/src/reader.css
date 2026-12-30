@@ -330,7 +330,7 @@ html[data-yy-preview="1"][data-yy-bg-img="1"]:not([data-yy-eink="1"]) {
 #yy-content img, #yy-content svg, #yy-content video, #yy-content canvas, #yy-content object {
   max-width: 100% !important;
   max-height: var(--yy-colh) !important;
-  object-fit: contain;
+  object-fit: contain !important;
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
 }
@@ -408,6 +408,7 @@ html[data-yy-kind="image"][data-yy-mode="paginated"] body { -webkit-column-count
 /* Block, not inline: an inline picture as tall as the column plus the line's descent would
    spill onto a second page. */
 #yy-content[data-kind="image"] img {
+  object-fit: contain !important;
   display: block !important;
   width: auto !important;
   height: auto !important;
