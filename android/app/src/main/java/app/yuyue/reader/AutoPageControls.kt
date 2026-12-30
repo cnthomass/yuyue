@@ -167,11 +167,11 @@ private fun TimerOptions(minutes: Int, change: (Int) -> Unit) {
 
 internal val Guide.ink: Color get() = when (this) {
     Guide.None -> Color.Transparent
-    Guide.Pink -> Color(0xFFFF719C)
-    Guide.Purple -> Color(0xFFAF83FF)
-    Guide.Blue -> Color(0xFF449AFF)
-    Guide.Green -> Color(0xFF25BF86)
-    Guide.Orange -> Color(0xFFFFA548)
+    Guide.Pink -> Color(0xFFE06C88)
+    Guide.Purple -> Color(0xFF9478CC)
+    Guide.Blue -> Color(0xFF4A8FE0)
+    Guide.Green -> Color(0xFF36A879)
+    Guide.Orange -> Color(0xFFE29244)
 }
 
 @Composable

@@ -35,6 +35,16 @@ class AutoReadingTest {
         assertFalse(shouldStopScrollAtSectionEnd(15, 4, 4))
     }
 
+    @Test fun guidePacingWeightsByLineWidth() {
+        val screen = ReadingScreen(120, lines = listOf(
+            ReadingLine(0.1f, 0.3f, 0.2f), // short heading (width 0.2)
+            ReadingLine(0.1f, 0.9f, 0.5f), // full body line (width 0.8)
+        ))
+        assertEquals(0, screen.lineIndex(0.1f))
+        assertEquals(1, screen.lineIndex(0.25f))
+        assertEquals(1, screen.lineIndex(0.95f))
+    }
+
     @Test fun ratesAreIndependent() {
         val options = ReadingOptions(smart = false, speed = 20, rate = 900)
         assertEquals(15000L, options.duration(ReadingScreen(100, 3)))

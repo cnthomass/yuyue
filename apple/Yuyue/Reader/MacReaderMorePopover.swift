@@ -29,6 +29,7 @@ struct MacReaderMorePopover: View {
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var timerOpen = false
+    @State private var autoPageOpen = false
 
     private var dark: Bool { scheme == .dark }
     private var format: BookFormat? { model.detail?.summary.format }
@@ -61,13 +62,23 @@ struct MacReaderMorePopover: View {
                         withAnimation(YYMotion.layout) { timerOpen = false }
                     }
                 )
+            } else if autoPageOpen {
+                AutoPagePanel(
+                    model: model,
+                    backTitle: String(localized: "更多"),
+                    onBack: {
+                        withAnimation(YYMotion.layout) { autoPageOpen = false }
+                    },
+                    onDone: { dismiss() }
+                )
             } else {
                 mainMenu
             }
         }
-        .frame(width: timerOpen ? 304 : 280)
+        .frame(width: autoPageOpen ? 316 : (timerOpen ? 304 : 280))
         .padding(12)
         .animation(YYMotion.layout, value: timerOpen)
+        .animation(YYMotion.layout, value: autoPageOpen)
         .task(id: model.bookID) {
             guard !isPdf else { return }
             let mine = (try? model.core.replaceRules(book: model.bookID)) ?? []
@@ -129,8 +140,8 @@ struct MacReaderMorePopover: View {
                                 .foregroundStyle(ink3)
                         }
                     } action: {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.autoPage.show() }
+                        model.autoPage.pause()
+                        withAnimation(YYMotion.layout) { autoPageOpen = true }
                     }
                 }
                 let timerActive = ReaderTimerSummary.isAnyActive(player: model.player)

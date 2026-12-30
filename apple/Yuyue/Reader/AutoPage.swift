@@ -10,11 +10,11 @@ enum AutoPageGuide: String, CaseIterable {
     var ink: Color {
         switch self {
         case .none: .clear
-        case .pink: Color(hex: "#FF719C")
-        case .purple: Color(hex: "#AF83FF")
-        case .blue: Color(hex: "#449AFF")
-        case .green: Color(hex: "#25BF86")
-        case .orange: Color(hex: "#FFA548")
+        case .pink: Color(hex: "#E06C88")
+        case .purple: Color(hex: "#9478CC")
+        case .blue: Color(hex: "#4A8FE0")
+        case .green: Color(hex: "#36A879")
+        case .orange: Color(hex: "#E29244")
         }
     }
 
@@ -62,6 +62,22 @@ struct AutoPageSample: Equatable {
     var images = 0
     var chapterBottom: Double = 1_000_000
     var lines: [AutoPageLine] = []
+
+    /// Advances through lines proportionally to each line's visual width so short headings and
+    /// trailing lines move faster than full-width lines.
+    func lineIndex(at fraction: Double) -> Int {
+        guard !lines.isEmpty else { return 0 }
+        let clamped = min(1, max(0, fraction))
+        let total = lines.reduce(0.0) { $0 + max(0.18, $1.right - $1.left) }
+        guard total > 0 else { return min(lines.count - 1, Int(clamped * Double(lines.count))) }
+        let target = clamped * total
+        var acc = 0.0
+        for (i, line) in lines.enumerated() {
+            acc += max(0.18, line.right - line.left)
+            if target < acc { return i }
+        }
+        return lines.count - 1
+    }
 }
 
 /// The settings of 自动翻页. Kept in UserDefaults so they survive reopening the book; the running
@@ -137,8 +153,13 @@ final class AutoPage {
     }
     @ObservationIgnored var onModeChange: (() -> Void)?
     var panel = false
+    /// True when the full settings panel should be shown; false shows the lightweight pause bar.
+    var expandedPanel = false
     var touching = false
     var options: AutoPageOptions?
+    /// Transient speed readout shown briefly after keyboard speed adjustments.
+    var speedBadge: String?
+    @ObservationIgnored private var badgeTask: Task<Void, Never>?
     /// What is left of the 定时停止 countdown, in seconds.
     var remaining: Double = 0
     var startedAt: Date?
@@ -164,6 +185,7 @@ final class AutoPage {
     func start() {
         startedAt = nil
         panel = false
+        expandedPanel = false
         mode = .running
         generation += 1
     }
@@ -176,6 +198,10 @@ final class AutoPage {
         let wasActive = options != nil
         mode = .off
         panel = false
+        expandedPanel = false
+        speedBadge = nil
+        badgeTask?.cancel()
+        badgeTask = nil
         options = nil
         timerChoice = nil
         startedAt = nil
@@ -183,10 +209,43 @@ final class AutoPage {
         if wasActive { onStop?() }
     }
 
-    /// Tapping the middle of the page: pause and open the panel.
+    /// Tapping the middle of the page: pause and open the lightweight pause bar.
     func show() {
         pause()
+        expandedPanel = false
         panel = true
+    }
+
+    /// Opening from 更多 or the pause bar's 设置 button: show the full settings panel.
+    func showFullPanel() {
+        pause()
+        expandedPanel = true
+        panel = true
+    }
+
+    /// Nudges reading speed by one step (±50 chars/min in smart mode, ±0.1× in fixed mode).
+    @MainActor
+    func nudgeSpeed(delta: Int, fallbackScroll: Bool = false) {
+        var next = options ?? AutoPageOptions.load(scroll: fallbackScroll)
+        if next.smart {
+            next.rate = min(1500, max(100, next.rate + delta * 50))
+        } else {
+            next.speed = min(30, max(5, next.speed + delta))
+        }
+        next.save()
+        if options != nil {
+            options = next
+            if mode == .running { reset() }
+        }
+        speedBadge = next.smart
+            ? String(localized: "\(next.rate) 字/分钟")
+            : String(format: "%.1f×", Double(next.speed) / 10)
+        badgeTask?.cancel()
+        badgeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.speedBadge = nil
+        }
     }
 
     func touch(_ down: Bool) {
@@ -460,7 +519,7 @@ struct AutoPageOverlay: View {
                     let remainingMs = max(0, duration - elapsed)
                     ZStack(alignment: .bottom) {
                         if options.guide != .none, !sample.lines.isEmpty {
-                            let line = sample.lines[min(sample.lines.count - 1, Int(fraction * Double(sample.lines.count)))]
+                            let line = sample.lines[sample.lineIndex(at: fraction)]
                             GeometryReader { geo in
                                 let segment = line.underline(in: geo.size)
                                 Path { p in
@@ -492,96 +551,192 @@ struct AutoPageOverlay: View {
 
 // MARK: - Panel
 
-/// 自动翻页 panel: smart vs fixed pacing, layout, guide line, page-turn indicator and the stop
-/// timer. Same controls and wording as Android's `AutoPageControls`.
+/// 自动翻页 panel: clean SettingsCard-aligned layout (neutral cards, fine dividers, subtle tint on
+/// slider and primary action). Works both standalone (sheet) and embedded inside Mac's 更多 popover.
 struct AutoPagePanel: View {
     @Bindable var model: ReaderModel
+    var backTitle: String? = nil
+    var onBack: (() -> Void)? = nil
+    var onDone: (() -> Void)? = nil
+
     @State private var options: AutoPageOptions
     @State private var sample: AutoPageSample?
+    @State private var timerExpanded: Bool
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     @Environment(\.dismiss) private var dismiss
 
-    init(model: ReaderModel) {
+    init(
+        model: ReaderModel,
+        backTitle: String? = nil,
+        onBack: (() -> Void)? = nil,
+        onDone: (() -> Void)? = nil
+    ) {
         self.model = model
-        _options = State(initialValue: AutoPageOptions.load(scroll: model.settings.mode == .scrolled))
+        self.backTitle = backTitle
+        self.onBack = onBack
+        self.onDone = onDone
+        let initial = model.autoPage.options ?? AutoPageOptions.load(scroll: model.settings.mode == .scrolled)
+        _options = State(initialValue: initial)
+        _timerExpanded = State(initialValue: initial.minutes > 0)
     }
 
     private var auto: AutoPage { model.autoPage }
+    private var tint: YYTint { YYTint.resolve(tintID) }
+    private var embedded: Bool { onBack != nil }
 
     var body: some View {
+        Group {
+            if embedded {
+                panelBody
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    sheetHeader
+                    ScrollView {
+                        cardsStack
+                    }
+                    footerControls
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+                .background(YYColor.bg)
+            }
+        }
+        .task(id: sampleKey) { await measure() }
+    }
+
+    private var panelBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("自动翻页").font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
+            HStack(spacing: 6) {
+                if let backTitle, let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.left")
+                                .font(.yy(size: 10, weight: .semibold))
+                            Text(backTitle)
+                                .font(.yy(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(YYColor.t2)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    Text("·").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
+                }
+                Text("自动翻页").font(.yy(size: 13.5, weight: .semibold)).foregroundStyle(YYColor.t1)
                 if auto.mode == .paused {
-                    Text("已暂停").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    Text("已暂停")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t2)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(YYColor.inset, in: .rect(cornerRadius: 5))
                 }
                 Spacer()
-                Button { close() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(YYColor.t2)
-                        .frame(width: 28, height: 28)
-                        .background(YYColor.inset, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("关闭"))
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Segments(
-                        items: [(true, String(localized: "智能调速")), (false, String(localized: "固定时间"))],
-                        selection: Binding(get: { options.smart }, set: { set(options.smart == $0 ? options : options.with(smart: $0)) }),
-                        small: true
-                    ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
-                    AutoPageSpeedScale(options: options, sample: sample, change: set)
+            cardsStack
+            footerControls
+        }
+    }
+
+    private var sheetHeader: some View {
+        HStack(spacing: 8) {
+            Text("自动翻页").font(.yy(size: 15, weight: .semibold)).foregroundStyle(YYColor.t1)
+            if auto.mode == .paused {
+                Text("已暂停")
+                    .font(.yy(size: 11.5))
+                    .foregroundStyle(YYColor.t2)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(YYColor.inset, in: .capsule)
+            }
+            Spacer()
+            Button { close() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+                    .frame(width: 26, height: 26)
+                    .background(YYColor.card, in: .circle)
+                    .overlay(Circle().strokeBorder(YYColor.line, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("关闭"))
+        }
+    }
+
+    private var cardsStack: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Card 1: Pacing & speed
+            VStack(alignment: .leading, spacing: 10) {
+                Segments(
+                    items: [(true, String(localized: "智能调速")), (false, String(localized: "固定时间"))],
+                    selection: Binding(get: { options.smart }, set: { set(options.smart == $0 ? options : options.with(smart: $0)) }),
+                    small: true
+                ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.75) }
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                AutoPageSpeedScale(options: options, sample: sample, tint: tint, change: set)
+            }
+            .padding(12)
+            .background(YYColor.card, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
+
+            // Card 2: Layout, guide, hint, timer (SettingsRow rhythm)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Text("翻页方式").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)
+                    Spacer(minLength: 8)
                     Segments(
                         items: [(false, String(localized: "左右翻页")), (true, String(localized: "上下滚动"))],
                         selection: Binding(get: { options.scroll }, set: { set(options.scroll == $0 ? options : options.with(scroll: $0)) }),
                         small: true
-                    ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
-                    guideChoices
-                    if !options.scroll {
-                        Text("翻页提示").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.75) }
+                    .frame(width: 156)
+                }
+                .padding(.vertical, 9)
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                guideChoices.padding(.vertical, 6)
+
+                if !options.scroll {
+                    Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("翻页提示").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)
                         Segments(
                             items: AutoPageHint.allCases.map { ($0, $0.title) },
                             selection: Binding(get: { options.hint }, set: { set(options.hint == $0 ? options : options.with(hint: $0)) }),
                             small: true
-                        ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.7) }
+                        ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.75) }
                     }
-                    timerOptions
+                    .padding(.vertical, 9)
                 }
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                timerOptions.padding(.vertical, 9)
             }
+            .padding(.horizontal, 12)
+            .background(YYColor.card, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
+        }
+    }
+
+    private var footerControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(hint)
                 .font(.yy(size: 11.5))
-                .foregroundStyle(YYColor.t2)
+                .foregroundStyle(YYColor.t3)
             HStack(spacing: 8) {
                 if auto.mode != .off {
                     Button { close { auto.stop() } } label: {
                         Text("关闭")
-                            .font(.yy(size: 13, weight: .semibold))
-                            .frame(maxWidth: .infinity, minHeight: 42)
-                            .background(YYColor.inset, in: .rect(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(YYButtonStyle(kind: .raised, size: embedded ? .regular : .large, wide: true))
                     .accessibilityIdentifier("yy.reader.autoPage.stop")
                 }
                 Button { start() } label: {
                     Text(auto.mode == .paused ? String(localized: "继续") : String(localized: "开始"))
-                        .font(.yy(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(YYTint.standard.accent, in: .rect(cornerRadius: 12))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(YYButtonStyle(kind: .main, size: embedded ? .regular : .large, wide: true))
                 .disabled(model.isPlaying || model.isVertical || autoBusy)
-                .opacity(model.isPlaying || model.isVertical || autoBusy ? 0.5 : 1)
                 .accessibilityIdentifier("yy.reader.autoPage.start")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .background(YYColor.bg)
-        .task(id: sampleKey) { await measure() }
     }
 
     private var sampleKey: String { "\(model.section ?? 0)-\(model.page)-\(model.activeColumns)-\(Int(model.activePageWidth))-\(Int(model.activePageHeight))" }
@@ -602,13 +757,14 @@ struct AutoPagePanel: View {
     private func close(_ before: () -> Void = {}) {
         before()
         auto.panel = false
-        dismiss()
+        auto.expandedPanel = false
+        if let onDone { onDone() } else { dismiss() }
     }
 
     private func start() {
         options.save()
         model.beginAutoReading(options)
-        dismiss()
+        if let onDone { onDone() } else { dismiss() }
     }
 
     private func measure() async {
@@ -623,23 +779,29 @@ struct AutoPagePanel: View {
     }
 
     private var guideChoices: some View {
-        HStack(spacing: 6) {
-            Text("划线导读").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+        HStack(spacing: 4) {
+            Text("划线导读").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)
             Spacer(minLength: 4)
             ForEach(AutoPageGuide.allCases, id: \.self) { g in
-                Button { set(options.guide == g ? options : options.with(guide: g)) } label: {
+                let selected = options.guide == g
+                Button { set(selected ? options : options.with(guide: g)) } label: {
                     ZStack {
                         Circle()
-                            .fill(g == .none ? YYColor.card : g.ink)
-                            .frame(width: 26, height: 26)
-                            .overlay(Circle().stroke(options.guide == g ? YYTint.standard.accent : Color.clear, lineWidth: 1.5))
+                            .fill(g == .none ? YYColor.inset : g.ink)
+                            .frame(width: 21, height: 21)
+                            .overlay(
+                                Circle().strokeBorder(
+                                    selected ? YYColor.t1 : (g == .none ? YYColor.line : Color.clear),
+                                    lineWidth: selected ? 1.5 : 0.5
+                                )
+                            )
                         if g == .none {
-                            Text("∅").font(.yy(size: 13)).foregroundStyle(YYColor.t2)
-                        } else if options.guide == g {
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                            Text("∅").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        } else if selected {
+                            Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                         }
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: 30, height: 32)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -651,50 +813,75 @@ struct AutoPagePanel: View {
 
     private var timerOptions: some View {
         let presets = [15, 30, 45, 60]
-        let custom = options.minutes > 0 && !presets.contains(options.minutes)
+        let isTimed = options.minutes > 0
+        let custom = isTimed && !presets.contains(options.minutes)
+        let modeSelection = isTimed || timerExpanded ? 1 : options.minutes
+        let timedTitle = isTimed ? String(localized: "\(options.minutes) 分钟") : String(localized: "定时")
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("定时停止").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                Spacer()
-                Text(timerLabel).font(.yy(size: 12, weight: .medium)).foregroundStyle(YYTint.standard.accent)
+            HStack(spacing: 8) {
+                Text("定时停止").font(.yy(size: 12.5)).foregroundStyle(YYColor.t1)
+                Spacer(minLength: 6)
+                Segments(
+                    items: [
+                        (0, String(localized: "不限时")),
+                        (AutoPageOptions.chapterEnd, String(localized: "本章结束")),
+                        (1, timedTitle),
+                    ],
+                    selection: Binding(
+                        get: { modeSelection },
+                        set: { next in
+                            withAnimation(YYMotion.quick) {
+                                if next == 1 {
+                                    timerExpanded = true
+                                    if options.minutes <= 0 { set(options.with(minutes: 30)) }
+                                } else {
+                                    timerExpanded = false
+                                    set(options.with(minutes: next))
+                                }
+                            }
+                        }
+                    ),
+                    small: true
+                ) { _, title in Text(title).lineLimit(1).minimumScaleFactor(0.75) }
+                .frame(maxWidth: 196)
             }
-            HStack(spacing: 5) {
-                timerChip(String(localized: "不限时"), on: options.minutes == 0) { set(options.with(minutes: 0)) }
-                timerChip(String(localized: "本章结束"), on: options.minutes == AutoPageOptions.chapterEnd) {
-                    set(options.with(minutes: AutoPageOptions.chapterEnd))
-                }
-                timerChip(String(localized: "自定义"), on: custom) {
-                    set(options.with(minutes: options.minutes > 0 ? options.minutes : 10))
-                }
-            }
-            HStack(spacing: 5) {
-                ForEach(presets, id: \.self) { m in
-                    timerChip(String(localized: "\(m) 分钟"), on: !custom && options.minutes == m) {
-                        set(options.with(minutes: m))
+
+            if timerExpanded || isTimed {
+                HStack(spacing: 5) {
+                    ForEach(presets, id: \.self) { m in
+                        timerChip(String(localized: "\(m) 分钟"), on: !custom && options.minutes == m) {
+                            set(options.with(minutes: m))
+                        }
+                    }
+                    timerChip(String(localized: "自定义"), on: custom) {
+                        set(options.with(minutes: custom ? options.minutes : 20))
                     }
                 }
-            }
-            if custom {
-                HStack(spacing: 8) {
-                    Button { set(options.with(minutes: max(1, options.minutes - 1))) } label: {
-                        Text("−").font(.yy(size: 16)).frame(width: 34, height: 34)
+                if custom {
+                    HStack(spacing: 8) {
+                        Button { set(options.with(minutes: max(1, options.minutes - 1))) } label: {
+                            Image(systemName: "minus").font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                        .disabled(options.minutes <= 1)
+                        Slider(
+                            value: Binding(get: { Double(options.minutes) }, set: { set(options.with(minutes: min(1440, max(1, Int($0.rounded()))))) }),
+                            in: 1...1440
+                        )
+                        #if os(macOS)
+                        .controlSize(.small)
+                        #endif
+                        .tint(tint.fill)
+                        Button { set(options.with(minutes: min(1440, options.minutes + 1))) } label: {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                        .disabled(options.minutes >= 1440)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(options.minutes <= 1)
-                    Slider(
-                        value: Binding(get: { Double(options.minutes) }, set: { set(options.with(minutes: min(1440, max(1, Int($0.rounded()))))) }),
-                        in: 1...1440
-                    )
-                    .tint(YYTint.standard.accent)
-                    Button { set(options.with(minutes: min(1440, options.minutes + 1))) } label: {
-                        Text("+").font(.yy(size: 16)).frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(options.minutes >= 1440)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text("定时停止"))
+                    .accessibilityValue(Text(timerLabel))
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(Text("定时停止"))
-                .accessibilityValue(Text(timerLabel))
             }
         }
     }
@@ -710,14 +897,137 @@ struct AutoPagePanel: View {
     private func timerChip(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                .font(.yy(size: 11, weight: on ? .semibold : .regular))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .foregroundStyle(on ? YYTint.standard.accent : YYColor.t1)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(on ? YYTint.standard.accent.opacity(0.14) : YYColor.card, in: .rect(cornerRadius: 10))
+                .minimumScaleFactor(0.72)
+                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(on ? YYColor.card : YYColor.inset.opacity(0.7), in: .rect(cornerRadius: 7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7).strokeBorder(
+                        on ? tint.edge : Color.clear,
+                        lineWidth: on ? 1 : 0
+                    )
+                )
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Floating Pause Bar & Paused Corner Pill
+
+/// Non-blocking bottom controls shown when 自动翻页 is paused (quick speed nudge, resume, settings,
+/// close) plus a quiet corner pill if the bar is tucked away while still paused.
+struct AutoPageFloatingControls: View {
+    @Bindable var model: ReaderModel
+
+    private var auto: AutoPage { model.autoPage }
+
+    private var speedSummary: String {
+        let o = auto.options ?? AutoPageOptions.load(scroll: model.settings.mode == .scrolled)
+        return o.smart ? String(localized: "\(o.rate) 字/分钟") : String(format: "%.1f×", Double(o.speed) / 10)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if auto.mode == .paused, auto.panel, !auto.expandedPanel {
+                pauseBar
+                    .transition(YYMotion.slideTransition(edge: .bottom))
+            } else if auto.mode == .paused, !auto.panel {
+                HStack {
+                    Spacer()
+                    pausedPill
+                }
+                .padding(.horizontal, 16)
+                .transition(YYMotion.slideTransition(edge: .bottom))
+            }
+        }
+        .animation(YYMotion.quick, value: auto.mode == .paused)
+        .animation(YYMotion.quick, value: auto.panel)
+        .animation(YYMotion.quick, value: auto.expandedPanel)
+    }
+
+    private var pauseBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Button { auto.nudgeSpeed(delta: -1, fallbackScroll: model.settings.mode == .scrolled) } label: {
+                    Image(systemName: "minus").font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                .accessibilityLabel(Text("翻页速度"))
+
+                Text(speedSummary)
+                    .font(.yy(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t1)
+                    .frame(minWidth: 74)
+
+                Button { auto.nudgeSpeed(delta: 1, fallbackScroll: model.settings.mode == .scrolled) } label: {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                .accessibilityLabel(Text("翻页速度"))
+            }
+
+            Rectangle().fill(YYColor.line).frame(width: 0.5, height: 18)
+
+            Button { auto.showFullPanel() } label: {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+            .accessibilityLabel(Text("设置"))
+
+            Button { auto.start() } label: {
+                Text("继续")
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .small))
+            .accessibilityIdentifier("yy.reader.autoPage.start")
+
+            Button { auto.stop() } label: {
+                Text("关闭")
+            }
+            .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+            .accessibilityIdentifier("yy.reader.autoPage.stop")
+
+            Button { auto.panel = false } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(width: 22, height: 22)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("关闭"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(YYColor.glass, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+        .padding(.horizontal, 14)
+    }
+
+    private var pausedPill: some View {
+        HStack(spacing: 6) {
+            Circle().fill(YYColor.t3).frame(width: 6, height: 6)
+            Text("已暂停")
+                .font(.yy(size: 11.5))
+                .foregroundStyle(YYColor.t2)
+            Button { auto.start() } label: {
+                Text("继续")
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .small))
+            Button { auto.stop() } label: {
+                Text("关闭")
+            }
+            .buttonStyle(YYButtonStyle(kind: .ghost, size: .small))
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
+        .background(YYColor.glass, in: .capsule)
+        .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.07), radius: 8, y: 3)
     }
 }
 
@@ -741,6 +1051,7 @@ private extension AutoPageOptions {
 private struct AutoPageSpeedScale: View {
     let options: AutoPageOptions
     let sample: AutoPageSample?
+    let tint: YYTint
     let change: (AutoPageOptions) -> Void
 
     var body: some View {
@@ -755,9 +1066,9 @@ private struct AutoPageSpeedScale: View {
         }()
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.yy(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(YYTint.standard.accent)
+                Text(title).font(.yy(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(YYColor.t1)
                 Spacer()
-                Text(info).font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                Text(info).font(.yy(size: 11.5)).monospacedDigit().foregroundStyle(YYColor.t2)
             }
             Slider(
                 value: Binding<Double>(
@@ -769,15 +1080,18 @@ private struct AutoPageSpeedScale: View {
                 ),
                 in: Double(lo)...Double(30)
             )
-            .tint(YYTint.standard.accent)
+            #if os(macOS)
+            .controlSize(.small)
+            #endif
+            .tint(tint.fill)
             .accessibilityLabel(Text("翻页速度"))
             .accessibilityValue(Text("\(title) · \(info)"))
             HStack {
                 ForEach(ticks(smart: smart), id: \.self) { v in
                     Text(label(v, lo: lo, smart: smart))
-                        .font(.yy(size: 11.5, weight: v == value ? .semibold : .regular))
+                        .font(.yy(size: 11, weight: v == value ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(v == value ? YYTint.standard.accent : YYColor.t2)
+                        .foregroundStyle(v == value ? YYColor.t1 : YYColor.t3)
                         .frame(maxWidth: .infinity, alignment: v == lo ? .leading : (v == 30 ? .trailing : .center))
                         .onTapGesture {
                             change(smart ? options.with(smart: true, rate: v * 50) : options.with(smart: false, speed: v))
@@ -785,8 +1099,6 @@ private struct AutoPageSpeedScale: View {
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(YYColor.card, in: .rect(cornerRadius: 16))
     }
 
     private func ticks(smart: Bool) -> [Int] {

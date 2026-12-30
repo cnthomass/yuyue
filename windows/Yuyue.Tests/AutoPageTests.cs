@@ -136,4 +136,14 @@ public sealed class AutoPageTests
         Assert.Equal(1440, (options with { Minutes = int.MaxValue }).Normalized().Minutes);
         Assert.Equal(AutoPageHint.Line, (options with { Hint = (AutoPageHint)99 }).Normalized().Hint);
     }
+
+    [Fact]
+    public void GuidePacingWeightsByLineWidth()
+    {
+        var sample = Assert.IsType<AutoPageSample>(AutoPageSample.Parse(
+            """{"units":120,"images":0,"bottom":1.0,"lines":[[0.1,0.3,0.2],[0.1,0.9,0.5]]}"""));
+        Assert.Equal(0, sample.LineIndex(0.1));
+        Assert.Equal(1, sample.LineIndex(0.25));
+        Assert.Equal(1, sample.LineIndex(0.95));
+    }
 }

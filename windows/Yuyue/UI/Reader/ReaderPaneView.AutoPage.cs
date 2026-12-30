@@ -215,11 +215,11 @@ public sealed partial class ReaderPaneView
 
     private static Color AutoGuideColor(AutoPageGuide guide) => guide switch
     {
-        AutoPageGuide.Pink => Color.FromArgb(255, 255, 113, 156),
-        AutoPageGuide.Purple => Color.FromArgb(255, 175, 131, 255),
-        AutoPageGuide.Blue => Color.FromArgb(255, 68, 154, 255),
-        AutoPageGuide.Green => Color.FromArgb(255, 37, 191, 134),
-        AutoPageGuide.Orange => Color.FromArgb(255, 255, 165, 72),
+        AutoPageGuide.Pink => Color.FromArgb(255, 224, 108, 136),
+        AutoPageGuide.Purple => Color.FromArgb(255, 148, 120, 204),
+        AutoPageGuide.Blue => Color.FromArgb(255, 74, 143, 224),
+        AutoPageGuide.Green => Color.FromArgb(255, 54, 168, 121),
+        AutoPageGuide.Orange => Color.FromArgb(255, 226, 146, 68),
         _ => Microsoft.UI.Colors.Transparent,
     };
 
@@ -254,7 +254,7 @@ public sealed partial class ReaderPaneView
     {
         if (options.Guide != AutoPageGuide.None && sample.Lines.Length > 0)
         {
-            var line = sample.Lines[Math.Min((int)(fraction * sample.Lines.Length), sample.Lines.Length - 1)];
+            var line = sample.Lines[sample.LineIndex(fraction)];
             PositionAutoGuide(line[0], line[1], line[2]);
         }
         if (options.Hint == AutoPageHint.Line)

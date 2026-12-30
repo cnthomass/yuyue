@@ -115,6 +115,29 @@ final class AutoPageTests: XCTestCase {
         XCTAssertFalse(AutoPage.shouldStopScrollAtSectionEnd(minutes: AutoPageOptions.chapterEnd, section: nil, chapterEndSection: 4))
     }
 
+    func testGuidePacingWeightsByLineWidthAndSpeedNudgeUpdatesOptions() {
+        let sample = AutoPageSample(units: 120, lines: [
+            AutoPageLine(left: 0.1, right: 0.3, bottom: 0.2),
+            AutoPageLine(left: 0.1, right: 0.9, bottom: 0.5),
+        ])
+        XCTAssertEqual(sample.lineIndex(at: 0.1), 0)
+        XCTAssertEqual(sample.lineIndex(at: 0.25), 1)
+        XCTAssertEqual(sample.lineIndex(at: 0.95), 1)
+
+        let auto = AutoPage()
+        auto.begin(AutoPageOptions(smart: true, rate: 600))
+        auto.nudgeSpeed(delta: 1)
+        XCTAssertEqual(auto.options?.rate, 650)
+        auto.nudgeSpeed(delta: -2)
+        XCTAssertEqual(auto.options?.rate, 550)
+        auto.show()
+        XCTAssertTrue(auto.panel)
+        XCTAssertFalse(auto.expandedPanel)
+        auto.showFullPanel()
+        XCTAssertTrue(auto.panel)
+        XCTAssertTrue(auto.expandedPanel)
+    }
+
     #if os(macOS) && DEBUG
     private let autoPageFlag = "document.documentElement.hasAttribute('data-yy-auto-page')"
     private let paragraph = "The morning light reached the harbour and the water reflected the sky."

@@ -39,6 +39,23 @@ internal sealed class AutoPageSample
     public required double Bottom { get; init; }
     public required double[][] Lines { get; init; }
 
+    public int LineIndex(double fraction)
+    {
+        if (Lines.Length == 0) return 0;
+        double clamped = Math.Clamp(fraction, 0, 1);
+        double total = 0;
+        foreach (var line in Lines) total += Math.Max(0.18, line[1] - line[0]);
+        if (total <= 0) return Math.Min((int)(clamped * Lines.Length), Lines.Length - 1);
+        double target = clamped * total;
+        double acc = 0;
+        for (int i = 0; i < Lines.Length; i++)
+        {
+            acc += Math.Max(0.18, Lines[i][1] - Lines[i][0]);
+            if (target < acc) return i;
+        }
+        return Lines.Length - 1;
+    }
+
     public static AutoPageSample? Parse(string json)
     {
         try

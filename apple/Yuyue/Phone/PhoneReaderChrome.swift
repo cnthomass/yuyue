@@ -394,7 +394,7 @@ struct PhoneReaderChrome: View {
                 openAutoPage: {
                     pendingMoreAction = {
                         model.chromeShown = false
-                        model.autoPage.show()
+                        model.autoPage.showFullPanel()
                     }
                 },
                 dismiss: { moreShown = false }

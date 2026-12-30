@@ -65,7 +65,7 @@ private fun PageOverlay(options: ReadingOptions, screen: ReadingScreen, start: L
         }
     }
     if (options.guide != Guide.None && screen.lines.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
-        val line = screen.lines[(fraction * screen.lines.size).toInt().coerceAtMost(screen.lines.lastIndex)]
+        val line = screen.lines[screen.lineIndex(fraction)]
         val y = line.bottom * size.height + 1.dp.toPx()
         drawLine(options.guide.ink, Offset(line.left * size.width, y), Offset(line.right * size.width, y), 1.5.dp.toPx())
     }

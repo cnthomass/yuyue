@@ -452,14 +452,20 @@ private struct ReaderContent: View {
         pages
             .task(id: autoTaskKey) { await AutoPage.run(model) }
             .task(id: autoTimerKey) { await runAutoTimer() }
-            .sheet(isPresented: Binding(get: { model.autoPage.panel }, set: { model.autoPage.panel = $0 })) {
+            .sheet(isPresented: Binding(
+                get: { model.autoPage.panel && model.autoPage.expandedPanel },
+                set: { shown in
+                    model.autoPage.panel = shown
+                    if !shown { model.autoPage.expandedPanel = false }
+                }
+            )) {
                 AutoPagePanel(model: model)
                     #if os(iOS)
-                    .presentationDetents([.fraction(0.72), .large])
+                    .presentationDetents([.fraction(0.68), .large])
                     .presentationDragIndicator(.visible)
                     .presentationBackground(YYColor.bg)
                     #else
-                    .frame(width: 420)
+                    .frame(width: 348)
                     #endif
             }
             .preferredColorScheme(paper.isDark ? .dark : .light)
@@ -713,6 +719,10 @@ private struct ReaderContent: View {
             // The pager lays out in unmirrored UIKit coordinates.
             PagerView(pager: model.pager, spread: wide, fold: wide ? InnerDisplay.fold(in: g, layoutDirectionBehavior: .fixed) : nil)
                 .overlay(alignment: .bottom) { AutoPageOverlay(model: model).allowsHitTesting(false) }
+                .overlay(alignment: .bottom) {
+                    AutoPageFloatingControls(model: model)
+                        .padding(.bottom, model.pager.safeAreaInsets.bottom + 14)
+                }
                 .padding(.leading, stepLeading)
                 .padding(.trailing, stepTrailing)
                 .animation(YYMotion.reduce ? nil : .spring(duration: 0.28, bounce: 0), value: stepLeading)

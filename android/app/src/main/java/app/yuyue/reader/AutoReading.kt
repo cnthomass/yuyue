@@ -56,7 +56,22 @@ internal data class ReadingLine(val left: Float, val right: Float, val bottom: F
 internal data class ReadingScreen(
     val units: Int, val images: Int = 0, val lines: List<ReadingLine> = emptyList(),
     val chapterBottom: Float = Float.MAX_VALUE,
-)
+) {
+    /** Advances proportionally to each line's visual width so short headings move faster than full lines. */
+    fun lineIndex(fraction: Float): Int {
+        if (lines.isEmpty()) return 0
+        val clamped = fraction.coerceIn(0f, 1f)
+        val total = lines.sumOf { maxOf(0.18, (it.right - it.left).toDouble()) }
+        if (total <= 0.0) return (clamped * lines.size).toInt().coerceAtMost(lines.lastIndex)
+        val target = clamped * total
+        var acc = 0.0
+        for (i in lines.indices) {
+            acc += maxOf(0.18, (lines[i].right - lines[i].left).toDouble())
+            if (target < acc) return i
+        }
+        return lines.lastIndex
+    }
+}
 
 /** The last spine section of the chapter holding [section]. A chapter may span several sections
  *  (and the TOC may place several entries inside one), so 本章结束 must not stop at the end of the
