@@ -108,7 +108,7 @@ final class AutoPageTests: XCTestCase {
     }
 
     #if os(macOS) && DEBUG
-    func testTemporaryScrollMovesVisibleTextAndRestoresPagination() async throws {
+    private func withScrollingReader(_ test: (ReaderModel, SectionPage) async throws -> Void) async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let defaults = UserDefaults.standard
         let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -144,10 +144,18 @@ final class AutoPageTests: XCTestCase {
         let before = await page.ask(mode) as? String
         XCTAssertEqual(before, "paginated")
 
+        let layout = page.layoutGeneration
         model.beginAutoReading(AutoPageOptions(smart: false, speed: 30, scroll: true))
         let during = await page.ask(mode) as? String
         XCTAssertEqual(during, "scrolled")
         XCTAssertEqual(model.settings.mode, .paginated)
+        // Wait for the layout change that resets the SwiftUI driver before running it here.
+        let settled = ContinuousClock.now + .seconds(4)
+        while (page.layoutGeneration == layout || page.settling), ContinuousClock.now < settled {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertGreaterThan(page.layoutGeneration, layout)
+        XCTAssertFalse(page.settling)
         let start = await pager.autoScrollGeometry()
         let initial = try XCTUnwrap(start)
         XCTAssertGreaterThan(initial.maxY, initial.height)
@@ -160,23 +168,98 @@ final class AutoPageTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             y = await pager.autoScrollGeometry()?.y ?? 0
         }
+        XCTAssertNotNil(model.autoPage.startedAt)
         XCTAssertGreaterThan(y, initial.y)
         XCTAssertTrue(pager.current === page)
         let sample = await pager.autoScreen(columns: 1)
         XCTAssertGreaterThan(try XCTUnwrap(sample).units, 0)
+        try await test(model, page)
         driver.cancel()
         await driver.value
+    }
 
-        // A new document is served with the stored mode while the temporary session is active.
-        pager.reload()
-        let reloaded = await pager.autoWaitReady(scroll: true, timeout: .seconds(8))
-        XCTAssertTrue(reloaded)
-        let afterReload = await pager.current?.ask(mode) as? String
-        XCTAssertEqual(afterReload, "scrolled")
-        model.autoPage.stop()
-        let restored = await pager.current?.ask(mode) as? String
-        XCTAssertEqual(restored, "paginated")
-        XCTAssertEqual(pager.mode, .paginated)
+    func testTemporaryScrollMovesVisibleTextAndRestoresPagination() async throws {
+        try await withScrollingReader { model, _ in
+            let pager = model.pager
+            let mode = "document.documentElement.dataset.yyMode"
+            // A new document is served with the stored mode while the temporary session is active.
+            pager.reload()
+            let reloaded = await pager.autoWaitReady(scroll: true, timeout: .seconds(8))
+            XCTAssertTrue(reloaded)
+            let afterReload = await pager.current?.ask(mode) as? String
+            XCTAssertEqual(afterReload, "scrolled")
+            model.autoPage.stop()
+            let restored = await pager.current?.ask(mode) as? String
+            XCTAssertEqual(restored, "paginated")
+            XCTAssertEqual(pager.mode, .paginated)
+        }
+    }
+
+    func testCentreClickPausesMovingWebViewAndOpensPanel() async throws {
+        try await withScrollingReader { model, page in
+            let pager = model.pager
+            let web = page.webView
+            let windowNumber = try XCTUnwrap(web.window).windowNumber
+            let point = web.convert(CGPoint(x: web.bounds.midX, y: web.bounds.midY), to: nil)
+            func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                ))
+            }
+
+            // Send AppKit events through WebKit. At 3× the driver would move the document more
+            // than the reader's 4px tap tolerance during an ordinary click.
+            web.mouseDown(with: try mouse(.leftMouseDown))
+            let down = await pager.autoScrollGeometry()?.y
+            try await Task.sleep(for: .milliseconds(180))
+            web.mouseUp(with: try mouse(.leftMouseUp))
+            let up = await pager.autoScrollGeometry()?.y
+            XCTAssertNotNil(down)
+            XCTAssertEqual(up, down)
+            let delivered = ContinuousClock.now + .seconds(2)
+            while !model.autoPage.panel, ContinuousClock.now < delivered {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(model.autoPage.mode, .paused)
+            XCTAssertTrue(model.autoPage.panel)
+            XCTAssertEqual(pager.mode, .scrolled)
+        }
+    }
+
+    func testManualScrollInCentreIsNotATapAndAutoScrollResumes() async throws {
+        try await withScrollingReader { model, page in
+            // Keep the pointer still but move the document, as a scroll view can do. The
+            // reader's normal scroll rejection must still win over the centre-tap action.
+            let positions = await page.ask("""
+                (() => {
+                    const clientX = innerWidth / 2, clientY = innerHeight / 2;
+                    const target = document.elementFromPoint(clientX, clientY);
+                    const send = type => target.dispatchEvent(new PointerEvent(type, {
+                        clientX, clientY, pointerType: 'touch', pointerId: 1, isPrimary: true, bubbles: true
+                    }));
+                    const before = scrollY;
+                    send('pointerdown');
+                    window.scrollBy(0, 48);
+                    send('pointerup');
+                    return [before, scrollY];
+                })()
+                """) as? [Double]
+            let movement = try XCTUnwrap(positions)
+            XCTAssertEqual(movement[1] - movement[0], 48)
+            try await Task.sleep(for: .milliseconds(200))
+            let held = await model.pager.autoScrollGeometry()?.y
+            XCTAssertEqual(held, movement[1])
+            let deadline = ContinuousClock.now + .seconds(3)
+            while (await model.pager.autoScrollGeometry()?.y ?? 0) <= movement[1], ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let resumed = await model.pager.autoScrollGeometry()?.y
+            XCTAssertGreaterThan(try XCTUnwrap(resumed), movement[1])
+            XCTAssertEqual(model.autoPage.mode, .running)
+            XCTAssertFalse(model.autoPage.panel)
+        }
     }
     #endif
 }

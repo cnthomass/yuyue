@@ -4048,6 +4048,36 @@ extension ReaderPager {
 
 // MARK: - 自动翻页 (auto page turn)
 
+extension SectionPage {
+    /// The reader rejects taps if the document moved more than 4 CSS pixels during the press.
+    /// Hold only our own scroll writes. WebKit still handles selection, links, lookup and swipes.
+    func watchAutoScrollInput() -> () -> Void {
+        let id = UUID().uuidString
+        call("""
+            (() => {
+                window.__yyAutoScrollInput?.stop();
+                const controller = new AbortController();
+                const options = { capture: true, passive: true, signal: controller.signal };
+                let resumeAt = 0;
+                const release = () => { resumeAt = performance.now() + delay; };
+                window.addEventListener('pointerdown', () => { resumeAt = Infinity; }, options);
+                for (const event of ['pointerup', 'pointercancel', 'dragend', 'blur', 'wheel']) {
+                    window.addEventListener(event, release, options);
+                }
+                window.__yyAutoScrollInput = {
+                    id,
+                    held: () => performance.now() < resumeAt || window.getSelection()?.isCollapsed === false,
+                    stop() { controller.abort(); delete window.__yyAutoScrollInput; }
+                };
+            })()
+            """, ["id": id, "delay": AutoPage.scrollResumeDelayMS])
+        // A replacement SwiftUI task may already be driving the same document.
+        return { [weak self] in
+            self?.call("if (window.__yyAutoScrollInput?.id === id) window.__yyAutoScrollInput.stop()", ["id": id])
+        }
+    }
+}
+
 extension ReaderPager {
     /// The model that owns this pager, when it is the reader's delegate.
     var autoOwner: ReaderModel? { delegate as? ReaderModel }
@@ -4136,22 +4166,30 @@ extension ReaderPager {
         }
     }
 
-    /// Where the scrolled page is, how far it can go, and how tall one screen is.
-    func autoScrollGeometry() async -> (y: Double, maxY: Double, height: Double)? {
+    /// Measure the viewport and input together so a hold at the bottom also defers a chapter turn.
+    func autoScrollGeometry() async -> (y: Double, maxY: Double, height: Double, interacting: Bool)? {
         guard let cur = current, cur.isReady, mode == .scrolled else { return nil }
         // A paginated document also reports maxY == 0. Never treat that as a section end.
         guard let raw = await cur.ask(
             """
             document.documentElement.dataset.yyMode === 'scrolled' && document.scrollingElement
-                ? [window.scrollY, document.scrollingElement.scrollHeight, window.innerHeight] : null
+                ? [window.scrollY, document.scrollingElement.scrollHeight, window.innerHeight,
+                   window.__yyAutoScrollInput?.held() ? 1 : 0] : null
             """
-        ) as? [Double], raw.count == 3, raw[2] > 0, cur === current else { return nil }
-        return (raw[0], max(0, raw[1] - raw[2]), raw[2])
+        ) as? [Double], raw.count == 4, raw[2] > 0, cur === current else { return nil }
+        var interacting = raw[3] != 0
+        #if os(iOS)
+        // The scroll view can take over from the DOM with pointercancel and keep coasting.
+        let scroll = cur.webView.scrollView
+        interacting = interacting || scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+        #endif
+        return (raw[0], max(0, raw[1] - raw[2]), raw[2], interacting)
     }
 
     func autoScrollTo(y: Double) {
         guard autoScrollReady else { return }
-        current?.call("window.scrollTo(0, y)", ["y": y])
+        // A press can arrive after the geometry read but before this queued write.
+        current?.call("if (!window.__yyAutoScrollInput?.held()) window.scrollTo(0, y)", ["y": y])
     }
 
     /// At the bottom of the current section: hand over to the next one through the built-in

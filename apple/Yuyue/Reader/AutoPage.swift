@@ -204,6 +204,8 @@ final class AutoPage {
 // MARK: - Running one cycle
 
 extension AutoPage {
+    static let scrollResumeDelayMS = 1_000
+
     /// Runs inside `.task(id:)`: one pass = measure the screen, wait for its time, then turn or
     /// scroll. A page turn, a resize or a pause invalidates the pass through `generation`.
     @MainActor
@@ -220,7 +222,7 @@ extension AutoPage {
         let keepAwake = AutoPageAwake()
         defer { keepAwake.end() }
         // Let the new viewport and the current WebView come up, including a chapter reload.
-        try? await Task.sleep(for: .milliseconds(options.scroll && auto.released ? 1_000 : 240))
+        try? await Task.sleep(for: .milliseconds(options.scroll && auto.released ? scrollResumeDelayMS : 240))
         guard active() else { return }
         auto.released = false
         let pager = model.pager
@@ -289,6 +291,8 @@ extension AutoPage {
         guard let startPage = pager.current else { return }
         let generation = startPage.generation
         func still() -> Bool { active() && pager.current === startPage && startPage.generation == generation }
+        let stopWatching = startPage.watchAutoScrollInput()
+        defer { stopWatching() }
         var sample = first
         guard let initial = await pager.autoScrollGeometry() else {
             if still() { pauseFromDriver(pager) }
@@ -309,6 +313,12 @@ extension AutoPage {
                 return
             }
             guard still() else { return }
+            if pos.interacting {
+                // Let WebKit finish the gesture and resume from wherever the reader left it.
+                y = pos.y
+                waitingSince = nil
+                continue
+            }
             if abs(y - pos.y) > 2 { y = pos.y }
             if abs(pos.y - sampledAt) >= pos.height / 2 && (options.smart || options.minutes == AutoPageOptions.chapterEnd) {
                 if let measured = await pager.autoScreen(columns: 1) {
