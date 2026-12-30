@@ -96,7 +96,7 @@ struct AutoPageOptions: Equatable {
     static func load(scroll: Bool) -> AutoPageOptions {
         let d = UserDefaults.standard
         func pick<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
-            d.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
+            d.string(forKey: key).flatMap { T(rawValue: $0) } ?? fallback
         }
         return AutoPageOptions(
             smart: d.object(forKey: prefix + "smart") as? Bool ?? true,
@@ -238,7 +238,12 @@ extension AutoPage {
         auto.sample = sample
         auto.startedAt = Date()
         if options.scroll {
-            await runScroll(pager, options: options, first: sample, active: active)
+            let stopAtChapterEnd = Self.shouldStopScrollAtSectionEnd(
+                minutes: options.minutes,
+                section: pager.current?.section ?? model.section,
+                chapterEndSection: model.chapterEndSection
+            )
+            await runScroll(pager, options: options, first: sample, stopAtChapterEnd: stopAtChapterEnd, active: active)
         } else {
             await runPaged(model: model, options: options, sample: sample, active: active, token: token)
         }
@@ -286,10 +291,17 @@ extension AutoPage {
         }
     }
 
+    /// 本章结束 in scroll mode only stops on the chapter's last spine section, not earlier sections.
+    static func shouldStopScrollAtSectionEnd(minutes: Int, section: UInt32?, chapterEndSection: UInt32) -> Bool {
+        guard minutes == AutoPageOptions.chapterEnd, let section else { return false }
+        return section >= chapterEndSection
+    }
+
     /// Smooth scrolling: integrate fractional pixels against display time; never catch up after a
     /// stall. Mirrors Android's `runScroll`.
     private static func runScroll(
-        _ pager: ReaderPager, options: AutoPageOptions, first: AutoPageSample, active: () -> Bool
+        _ pager: ReaderPager, options: AutoPageOptions, first: AutoPageSample,
+        stopAtChapterEnd: Bool, active: () -> Bool
     ) async {
         guard let startPage = pager.current else { return }
         let generation = startPage.generation
@@ -323,7 +335,7 @@ extension AutoPage {
                 continue
             }
             if abs(y - pos.y) > 2 { y = pos.y }
-            if abs(pos.y - sampledAt) >= pos.height / 2 && (options.smart || options.minutes == AutoPageOptions.chapterEnd) {
+            if abs(pos.y - sampledAt) >= pos.height / 2 && (options.smart || stopAtChapterEnd) {
                 if let measured = await pager.autoScreen(columns: 1) {
                     sample = measured
                     sampledAt = pos.y
@@ -331,11 +343,11 @@ extension AutoPage {
                 guard still() else { return }
             }
             let chapterLimit = sampledAt + (sample.chapterBottom - 1) * pos.height
-            let limit = options.minutes == AutoPageOptions.chapterEnd
+            let limit = stopAtChapterEnd
                 ? min(pos.maxY, max(0, chapterLimit))
                 : pos.maxY
             if pos.y >= limit - 0.5 {
-                if options.minutes == AutoPageOptions.chapterEnd { return active() ? AutoPage.stopFromDriver(pager) : () }
+                if stopAtChapterEnd { return active() ? AutoPage.stopFromDriver(pager) : () }
                 if waitingSince == nil { waitingSince = now }
                 // Give the built-in continuous chapter handoff the first chance to swap pages.
                 if now.timeIntervalSince(waitingSince!) < 0.35 { continue }

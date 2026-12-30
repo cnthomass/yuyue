@@ -112,8 +112,11 @@ struct PhoneReaderMoreSheet: View {
                             foldedDefaultsRow
                         }
                         if model.supportsAutoPage {
-                            AutoPageRow(auto: model.autoPage, ink: ink, ink2: ink2) { openAutoPage() }
-                                .background(cardBg, in: .rect(cornerRadius: 14))
+                            AutoPageRow(auto: model.autoPage, ink: ink, ink2: ink2) {
+                                dismiss()
+                                openAutoPage()
+                            }
+                            .background(cardBg, in: .rect(cornerRadius: 14))
                         }
 
                         // 1. Brightness micro-header + full-width luminous light-bar + Day/Night

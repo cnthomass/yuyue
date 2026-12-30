@@ -391,7 +391,12 @@ struct PhoneReaderChrome: View {
                 openTranslateSettings: {
                     pendingMoreAction = { translateSettingsShown = true }
                 },
-                openAutoPage: { pendingMoreAction = { model.autoPage.panel = true } },
+                openAutoPage: {
+                    pendingMoreAction = {
+                        model.chromeShown = false
+                        model.autoPage.show()
+                    }
+                },
                 dismiss: { moreShown = false }
             )
         }

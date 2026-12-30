@@ -92,12 +92,17 @@ internal fun AutoReadingSession(model: ReaderModel, busy: Boolean) {
     }
 }
 
+/** 本章结束 in scroll mode only stops on the chapter's last spine section, not earlier sections. */
+internal fun shouldStopScrollAtSectionEnd(minutes: Int, section: Int, chapterEndSection: Int): Boolean =
+    minutes == CHAPTER_END && section >= chapterEndSection
+
 /** Integrate a fractional pixel position against display timestamps. Never catch up after a stall. */
 private suspend fun runScroll(
     model: ReaderModel, current: SectionPage, options: ReadingOptions, first: ReadingScreen, active: () -> Boolean,
 ) {
     val view = current.webView
     val pager = model.pager
+    val stopAtChapterEnd = shouldStopScrollAtSectionEnd(options.minutes, current.section ?: model.section, model.chapterEndSection)
     var sample = first
     var sampledAt = view.scrollY
     var y = sampledAt.toDouble()
@@ -119,7 +124,7 @@ private suspend fun runScroll(
         }
         val height = view.height.coerceAtLeast(1)
         if (abs(y - view.scrollY) > 2) y = view.scrollY.toDouble()
-        if (abs(view.scrollY - sampledAt) >= height / 2 && (options.smart || options.minutes == CHAPTER_END)) {
+        if (abs(view.scrollY - sampledAt) >= height / 2 && (options.smart || stopAtChapterEnd)) {
             val measured = ScreenMeasure.read(current, 1)
             if (!active() || pager.current !== current) return
             if (measured != null) {
@@ -128,9 +133,9 @@ private suspend fun runScroll(
             }
         }
         val chapterLimit = sampledAt + (sample.chapterBottom - 1.0) * height
-        val limit = if (options.minutes == CHAPTER_END) minOf(view.maxScrollY, chapterLimit.roundToInt().coerceAtLeast(0)) else view.maxScrollY
+        val limit = if (stopAtChapterEnd) minOf(view.maxScrollY, chapterLimit.roundToInt().coerceAtLeast(0)) else view.maxScrollY
         if (view.scrollY >= limit) {
-            if (options.minutes == CHAPTER_END) return model.autoPage.stop()
+            if (stopAtChapterEnd) return model.autoPage.stop()
             if (waitingSince == 0L) waitingSince = now
             // Give the built-in continuous chapter handoff first chance to swap WebViews.
             if (now - waitingSince < 350_000_000L) continue

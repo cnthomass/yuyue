@@ -28,6 +28,11 @@ class AutoReadingTest {
         assertEquals(5, chapterEndSection(toc, 6, 9))
         // Unknown book shape: stay where we are rather than claiming the book ended.
         assertEquals(7, chapterEndSection(emptyList(), 0, 7))
+        // Scroll mode only stops at chapter end on the chapter's last spine section.
+        assertFalse(shouldStopScrollAtSectionEnd(CHAPTER_END, 2, 4))
+        assertTrue(shouldStopScrollAtSectionEnd(CHAPTER_END, 4, 4))
+        assertFalse(shouldStopScrollAtSectionEnd(0, 4, 4))
+        assertFalse(shouldStopScrollAtSectionEnd(15, 4, 4))
     }
 
     @Test fun ratesAreIndependent() {

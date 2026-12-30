@@ -107,6 +107,14 @@ final class AutoPageTests: XCTestCase {
         XCTAssertEqual(right.end, CGPoint(x: 1080, y: 101))
     }
 
+    func testScrollChapterEndOnlyStopsOnChaptersLastSection() {
+        XCTAssertFalse(AutoPage.shouldStopScrollAtSectionEnd(minutes: AutoPageOptions.chapterEnd, section: 2, chapterEndSection: 4))
+        XCTAssertTrue(AutoPage.shouldStopScrollAtSectionEnd(minutes: AutoPageOptions.chapterEnd, section: 4, chapterEndSection: 4))
+        XCTAssertFalse(AutoPage.shouldStopScrollAtSectionEnd(minutes: 0, section: 4, chapterEndSection: 4))
+        XCTAssertFalse(AutoPage.shouldStopScrollAtSectionEnd(minutes: 15, section: 4, chapterEndSection: 4))
+        XCTAssertFalse(AutoPage.shouldStopScrollAtSectionEnd(minutes: AutoPageOptions.chapterEnd, section: nil, chapterEndSection: 4))
+    }
+
     #if os(macOS) && DEBUG
     private let autoPageFlag = "document.documentElement.hasAttribute('data-yy-auto-page')"
     private let paragraph = "The morning light reached the harbour and the water reflected the sky."
