@@ -389,6 +389,34 @@ final class AutoPageAwake {
 struct AutoPageOverlay: View {
     let model: ReaderModel
 
+    // The book-progress hairline sits on the edge. The chapter footer starts 10pt above
+    // it on Mac and 8pt above the safe area on iPhone. Immersive mode has a lower readout.
+    private var lineBottom: CGFloat {
+        #if os(iOS)
+        model.pager.safeAreaInsets.bottom + (model.immersive && !ImmersivePrefs.hidesProgress ? 17 : 3)
+        #else
+        5
+        #endif
+    }
+
+    private func progressLine(page: PageGeometry, paper: YYPaper, fraction: Double) -> some View {
+        Capsule()
+            .fill(model.einkOn ? paper.line : paper.ink.opacity(paper.isDark ? 0.20 : 0.15))
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(paper.paperAccent)
+                        .frame(width: geo.size.width * fraction)
+                }
+            }
+            .frame(height: 3)
+            .padding(.horizontal, page.margin)
+            .offset(x: page.marginShift)
+            .padding(.bottom, lineBottom)
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
+    }
+
     var body: some View {
         let auto = model.autoPage
         if let options = auto.options, auto.mode == .running, !auto.touching, !auto.panel,
@@ -406,8 +434,11 @@ struct AutoPageOverlay: View {
                         .stroke(options.guide.ink, lineWidth: 1.5)
                     }
                 }
-            } else {
-                TimelineView(.periodic(from: .now, by: 0.05)) { context in
+            } else if options.hint != .none || options.guide != .none {
+                let page = model.pager.geometry()
+                let paper = model.paperTokens
+                let reduced = YYMotion.reduce
+                TimelineView(.periodic(from: .now, by: reduced ? 0.25 : 0.05)) { context in
                     let duration = max(0.1, options.duration(for: sample))
                     let elapsed = context.date.timeIntervalSince(started)
                     let fraction = min(1, max(0, elapsed / duration))
@@ -425,20 +456,15 @@ struct AutoPageOverlay: View {
                             }
                         }
                         if options.hint == .line {
-                            GeometryReader { geo in
-                                Rectangle()
-                                    .fill(model.paperTokens.accent)
-                                    .frame(width: geo.size.width * fraction, height: 2)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                            }
+                            progressLine(page: page, paper: paper, fraction: fraction)
                         }
                         if remainingMs > 0, options.hint == .seconds || (options.hint == .lastThree && remainingMs <= 3) {
                             Text("\(Int(ceil(remainingMs)))")
                                 .font(.yy(size: 14, weight: .medium))
                                 .monospacedDigit()
-                                .foregroundStyle(model.paperTokens.ink.opacity(options.hint == .seconds ? 1 : min(1, (3 - remainingMs + 0.05) / 0.55)))
+                                .foregroundStyle(paper.ink.opacity(reduced || options.hint == .seconds ? 1 : min(1, (3 - remainingMs + 0.05) / 0.55)))
                                 .padding(.horizontal, 9).padding(.vertical, 3)
-                                .background(model.paperTokens.bg.opacity(0.92), in: .rect(cornerRadius: 10))
+                                .background(paper.bg.opacity(0.92), in: .rect(cornerRadius: 10))
                                 .padding(.trailing, 18).padding(.bottom, 34)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         }
